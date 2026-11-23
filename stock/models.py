@@ -25,6 +25,10 @@ class MovementKind(models.TextChoices):
     ADJUST = "adjust", "Adjustment"
 
 
+# The kinds of change that belong to an order.
+ORDER_KINDS = [MovementKind.CHECKOUT, MovementKind.CANCEL]
+
+
 class StockMovementQuerySet(models.QuerySet):
     """Read-only in bulk: ``update()``, ``bulk_update()`` and ``delete()`` refuse."""
 
@@ -53,7 +57,14 @@ class StockMovement(models.Model):
     # One per form submission, so a repeated submit can't apply the change twice.
     # Empty for changes that are guarded elsewhere (checkout has its own token).
     submission_token = models.UUIDField(null=True, blank=True, editable=False)
-    # Phase 6 adds a nullable link to the order for checkout and cancel rows.
+    # The order a checkout or cancel row belongs to. Receive and adjust rows have none.
+    order = models.ForeignKey(
+        "orders.Order",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="stock_movements",
+    )
 
     objects = StockMovementQuerySet.as_manager()
 
@@ -65,6 +76,14 @@ class StockMovement(models.Model):
             ),
             models.UniqueConstraint(
                 fields=["submission_token"], name="stock_movement_unique_submission_token"
+            ),
+            # Checkout and cancel rows always name their order; receive and adjust never do.
+            models.CheckConstraint(
+                condition=(
+                    models.Q(kind__in=ORDER_KINDS, order__isnull=False)
+                    | (~models.Q(kind__in=ORDER_KINDS) & models.Q(order__isnull=True))
+                ),
+                name="stock_movement_order_matches_kind",
             ),
         ]
 

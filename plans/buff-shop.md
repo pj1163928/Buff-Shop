@@ -246,14 +246,14 @@ Double submits are blocked in the browser (the button is disabled) and on the se
 
 ### Acceptance criteria
 
-- [ ] Order number and pickup code each have a database unique constraint.
-- [ ] Pickup codes come from the `secrets` module and the no-look-alike alphabet. A forced collision in a test causes a retry, not an error.
-- [ ] When any item is short, nothing is deducted, the cart is unchanged, and every short item is named.
-- [ ] A successful checkout deducts stock, writes one checkout stock movement per line, and empties the cart.
-- [ ] Changing a product's price after ordering doesn't change the order total.
-- [ ] Submitting the same checkout twice creates one order. The second submit lands on the existing confirmation.
-- [ ] **Concurrency test:** two simultaneous checkouts for the last unit, on SQLite with real separate connections or threads; exactly one succeeds.
-- [ ] `seed_demo` creates a few Placed orders.
+- [x] Order number and pickup code each have a database unique constraint.
+- [x] Pickup codes come from the `secrets` module and the no-look-alike alphabet. A forced collision in a test causes a retry, not an error.
+- [x] When any item is short, nothing is deducted, the cart is unchanged, and every short item is named.
+- [x] A successful checkout deducts stock, writes one checkout stock movement per line, and empties the cart.
+- [x] Changing a product's price after ordering doesn't change the order total.
+- [x] Submitting the same checkout twice creates one order. The second submit lands on the existing confirmation.
+- [x] **Concurrency test:** two simultaneous checkouts for the last unit, on SQLite with real separate connections or threads; exactly one succeeds.
+- [x] `seed_demo` creates a few Placed orders.
 
 ### TDD
 

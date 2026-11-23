@@ -79,7 +79,7 @@
 /* Shared classes. Tailwind v4 needs @utility (not @layer components) for a
    class that other classes @apply. */
 @utility btn {
-  @apply inline-flex min-h-11 items-center justify-center gap-2 rounded px-5 py-2 font-display text-base font-medium uppercase tracking-wider no-underline transition-colors;
+  @apply inline-flex min-h-11 items-center justify-center gap-2 rounded px-5 py-2 font-display text-base font-medium uppercase tracking-wider no-underline transition-colors disabled:cursor-wait disabled:opacity-75;
 }
 @utility btn-primary {
   @apply btn bg-maroon-900 text-white hover:bg-maroon-800 hover:text-white;

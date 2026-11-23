@@ -17,6 +17,8 @@ Read when writing templates, htmx interactions, CSS, images or the QR scanner.
 - `templates/403.html` is the "Access denied" page.
 - Messages render in `base.html` in a `role="status"` region, with an icon and a visually hidden "Success:"/"Error:"/"Warning:"/"Note:" prefix (warning uses the `warning` colours and the triangle icon).
 - Header: logged-in users get "Cart (N)" (`cart_item_count`, total active units) linking to `/cart/`. Catalog cards show "Add to cart" (POST, with `next`) for logged-in users on in-stock products, nothing extra when out of stock, and "Log in to order" for visitors.
+- Cart summary: **"Place Order (Pay at Pickup)"** is a normal POST form (no htmx) with the hidden one-time token and `data-submit-once`. The small script in `cart/detail.html` disables the button after the first click ("Placing your order…") and re-enables it if the page comes back from the back/forward cache. `.btn` has `disabled:` styles. A refused checkout re-renders the cart with a `role="alert"` list (`#checkout-errors`).
+- The order page (`templates/orders/detail.html`) is also the confirmation: pickup code in large text, the QR `<img>` (290 px PNG shown at 232 px, `image-rendering: pixelated`, alt text with the code), and an items table with a total. Icons: `qrcode.svg`, `receipt.svg`.
 - Layouts must work from 360 to 1920 px on current Chrome, Safari, Firefox and Edge.
 
 ## htmx
@@ -49,5 +51,5 @@ Read when writing templates, htmx interactions, CSS, images or the QR scanner.
 - Alt text is required and defaults to the product title.
 
 ## QR
-- Generate it server-side with `qrcode` + Pillow, and print the code underneath. It must be readable on a phone screen.
+- Generated server-side with `qrcode` 8.2 + Pillow (`orders/qr.py`), served by `orders:qr`, with the code printed above it in large text. It encodes the code as shown (`K7F-29Q`).
 - Staff camera scanning uses a JS library loaded **only on the verification page**. It works at `localhost` on the laptop, not on a phone over the LAN (no HTTPS). The typed code is always the fallback.

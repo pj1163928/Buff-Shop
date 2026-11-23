@@ -30,9 +30,18 @@ Safe to run repeatedly. What a second run does:
   ``Cart.add()`` (capped at stock; out-of-stock items are skipped). One line
   holds the discontinued hoodie, which the cart page hides, to show that
   inactive products are dropped. The cart never changes stock.
+* **Demo orders:** a few Placed orders for Sam and Jordan, made through the
+  real checkout (``place_order()``), so they deduct stock with checkout
+  history and get real order numbers and pickup codes. A customer gets their
+  demo orders only if they have no orders at all and an empty cart (so a
+  rerun adds none, and nothing left in a cart during a demo is ordered by
+  mistake). An order the stock can no longer fill is skipped, changing
+  nothing. Pickup codes are never printed.
 * Nothing else in the database is touched.
 """
 
+import uuid
+from collections import Counter
 from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
@@ -44,6 +53,7 @@ from django.db import transaction
 from accounts.models import User
 from cart.models import Cart, CartLine
 from catalog.models import Category, Product
+from orders.services import CheckoutRefused, EmptyCart, place_order
 from stock.models import MovementKind
 from stock.services import change_stock
 
@@ -288,6 +298,27 @@ DEMO_CART: list[tuple[str, int]] = [
 ]
 
 
+# Placed orders, made through the real checkout: (customer email, [(title, quantity)]).
+# Only well-stocked products, so every demo stock status stays as listed above.
+DEMO_ORDERS: list[tuple[str, list[tuple[str, int]]]] = [
+    ("sam@buffshop.test", [("Technical Writing Handbook", 1), ("Buffs Logo T-Shirt – Medium", 2)]),
+    ("sam@buffshop.test", [("Maroon Water Bottle", 1)]),
+    (
+        "jordan@buffshop.test",
+        [("Intro to Business Analytics (3rd ed.)", 1), ("Buff Hoodie – Small", 1)],
+    ),
+]
+
+
+def demo_order_units() -> Counter:
+    """Units of each product the demo orders take, by title."""
+    units: Counter = Counter()
+    for _, items in DEMO_ORDERS:
+        for title, quantity in items:
+            units[title] += quantity
+    return units
+
+
 @dataclass
 class SeedReport:
     """What a seed run did, for the command to print."""
@@ -300,6 +331,8 @@ class SeedReport:
     stock_changes_recorded: int = 0
     # Lines put in Alex's cart by this run (0 if the cart already had lines).
     cart_lines_added: int = 0
+    # Order numbers of the demo orders placed by this run.
+    orders_placed: list[str] = field(default_factory=list)
 
 
 def _still_has_demo_password(user: User, account: DemoAccount) -> bool:
@@ -402,6 +435,31 @@ def _fill_demo_cart() -> int:
     return added
 
 
+def _place_demo_orders() -> list[str]:
+    """Place the demo orders for customers who have none. Returns the new order numbers."""
+    placed: list[str] = []
+    for email in dict.fromkeys(email for email, _ in DEMO_ORDERS):
+        user = User.objects.filter(email=email, is_staff=False, is_superuser=False).first()
+        if user is None or user.orders.exists():
+            continue
+        cart = Cart.objects.for_user(user)
+        if cart.lines.exists():  # never order whatever was left in this cart
+            continue
+        for _, items in (order for order in DEMO_ORDERS if order[0] == email):
+            try:
+                # Its own savepoint: a refused order also takes back its cart lines.
+                with transaction.atomic():
+                    for title, quantity in items:
+                        product = Product.objects.active().filter(title=title).first()
+                        if product is not None:
+                            cart.add(product, quantity)
+                    order = place_order(user, submission_token=uuid.uuid4()).order
+            except (CheckoutRefused, EmptyCart):
+                continue  # stock changed during a demo: skip it, nothing changed
+            placed.append(order.order_number)
+    return placed
+
+
 def seed_demo() -> SeedReport:
     """Create the demo accounts and products, following the rules in this module's docstring.
 
@@ -437,5 +495,6 @@ def seed_demo() -> SeedReport:
             if _attach_demo_photo(product, item):
                 report.images_attached += 1
 
+        report.orders_placed = _place_demo_orders()
         report.cart_lines_added = _fill_demo_cart()
     return report

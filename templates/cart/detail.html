@@ -10,6 +10,20 @@
   (out of band), so screen readers announce each update and the new totals.
   No whitespace inside, so it's :empty (and hidden) until the first update.
   {% endcomment %}
+  {% if short_items %}
+    {% comment %}Checkout was refused: every short item, by name. Nothing was ordered.{% endcomment %}
+    <div id="checkout-errors" role="alert" class="mb-6 rounded border-l-4 border-danger bg-danger-50 px-4 py-3 text-danger">
+      <p class="flex items-start gap-2 font-bold">
+        {% include "icons/circle-exclamation.svg" with class="mt-1 h-4 w-4" %}
+        <span><span class="sr-only">Error: </span>Your order wasn't placed. There isn't enough stock for {% if short_items|length == 1 %}this item{% else %}these {{ short_items|length }} items{% endif %}:</span>
+      </p>
+      <ul class="mt-2 ml-6 list-disc">
+        {% for item in short_items %}<li>{{ item.message }}</li>{% endfor %}
+      </ul>
+      <p class="mt-2">Nothing was ordered and your cart hasn't changed. Lower {% if short_items|length == 1 %}that quantity{% else %}those quantities{% endif %}, then place your order again.</p>
+    </div>
+  {% endif %}
+
   <div id="cart-status" role="status" class="mb-6 empty:hidden"></div>
 
   {% comment %}
@@ -21,4 +35,31 @@
     {% include "cart/_cart.html" %}
   </div>
 </section>
+<script>
+  // "Place Order" sends one request: after the first click its button is
+  // disabled (the server also turns a repeat into the same order). If the page
+  // comes back from the browser's back/forward cache, the button works again.
+  document.addEventListener("submit", (event) => {
+    const form = event.target;
+    if (!form.matches("[data-submit-once]")) return;
+    if (form.dataset.submitted) {
+      event.preventDefault();
+      return;
+    }
+    form.dataset.submitted = "true";
+    const button = form.querySelector("button[type=submit]");
+    button.dataset.label = button.textContent;
+    button.textContent = "Placing your order…";
+    button.disabled = true;
+  });
+  window.addEventListener("pageshow", (event) => {
+    if (!event.persisted) return;
+    for (const form of document.querySelectorAll("form[data-submit-once]")) {
+      delete form.dataset.submitted;
+      const button = form.querySelector("button[type=submit]");
+      if (button.dataset.label) button.textContent = button.dataset.label;
+      button.disabled = false;
+    }
+  });
+</script>
 {% endblock %}

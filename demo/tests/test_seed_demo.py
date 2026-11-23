@@ -11,8 +11,15 @@ from PIL import Image
 
 from accounts.models import User
 from catalog.images import validate_product_image
-from catalog.models import Product, StockStatus
-from demo.seed import DEMO_ACCOUNTS, DEMO_IMAGE_DIR, DEMO_PRODUCTS, stock_history_for
+from catalog.models import Product, StockStatus, stock_status
+from demo.seed import (
+    DEMO_ACCOUNTS,
+    DEMO_IMAGE_DIR,
+    DEMO_ORDERS,
+    DEMO_PRODUCTS,
+    demo_order_units,
+    stock_history_for,
+)
 from stock.models import MovementKind, StockMovement
 
 pytestmark = pytest.mark.django_db
@@ -175,12 +182,14 @@ def test_every_demo_products_history_adds_up_to_its_demo_stock():
 
 
 def test_seed_reaches_each_demo_stock_through_recorded_history():
+    """Staff history brings each product to its demo stock; demo orders then take a few."""
     output = seed()
     staff = User.objects.get(email=STAFF.email)
+    ordered = demo_order_units()
     for item in DEMO_PRODUCTS:
         product = Product.objects.get(title=item.title)
-        movements = list(product.stock_movements.order_by("pk"))
-        assert product.stock == item.stock, item.title
+        movements = list(product.stock_movements.exclude(kind=MovementKind.CHECKOUT).order_by("pk"))
+        assert product.stock == item.stock - ordered[item.title], item.title
         assert sum(m.change for m in movements) == item.stock
         assert all(m.user == staff for m in movements)
         if movements:
@@ -355,3 +364,91 @@ def test_rerun_refills_an_emptied_cart():
     seed()
 
     assert alex_cart_lines().count() == 4
+
+
+# --- Demo orders ----------------------------------------------------------------
+
+
+def demo_orders():
+    from orders.models import Order
+
+    return Order.objects.filter(user__email__endswith="@buffshop.test")
+
+
+def test_seed_places_demo_orders_through_checkout():
+    from orders.models import OrderStatus
+
+    output = seed()
+
+    orders = demo_orders().order_by("order_number")
+    assert orders.count() == len(DEMO_ORDERS) == 3
+    assert [o.user.email for o in orders] == [email for email, _ in DEMO_ORDERS]
+    for order, (_, items) in zip(orders, DEMO_ORDERS, strict=True):
+        assert order.status == OrderStatus.PLACED
+        assert sorted((line.product_name, line.quantity) for line in order.lines.all()) == sorted(
+            items
+        )
+        # Real checkout: one checkout movement per line, made by the customer.
+        movements = StockMovement.objects.filter(order=order)
+        assert movements.count() == len(items)
+        assert all(m.kind == MovementKind.CHECKOUT and m.user == order.user for m in movements)
+        assert order.order_number in output
+        assert order.pickup_code not in output
+        assert order.pickup_code_display not in output
+    assert "Orders: 3 Placed orders created through checkout" in output
+
+
+def test_demo_orders_keep_every_demo_stock_status():
+    seed()
+    for item in DEMO_PRODUCTS:
+        if item.is_active:
+            product = Product.objects.get(title=item.title)
+            expected = stock_status(item.stock, item.threshold)
+            assert product.stock_status == expected, item.title
+
+
+def test_rerun_places_no_more_orders():
+    seed()
+    stock = dict(Product.objects.values_list("title", "stock"))
+
+    output = seed()
+
+    assert demo_orders().count() == 3
+    assert dict(Product.objects.values_list("title", "stock")) == stock
+    assert "Orders: none created" in output
+
+
+def test_a_customer_with_items_in_their_cart_gets_no_demo_orders():
+    from accounts.tests.factories import UserFactory
+    from cart.models import Cart
+    from catalog.tests.factories import ProductFactory
+
+    jordan = UserFactory(email="jordan@buffshop.test")
+    keepsake = ProductFactory(title="Keepsake Mug", stock=4)
+    Cart.objects.for_user(jordan).add(keepsake, 1)
+
+    seed()
+
+    assert not demo_orders().filter(user=jordan).exists()
+    assert demo_orders().filter(user__email="sam@buffshop.test").count() == 2
+    assert [(line.product, line.quantity) for line in jordan.cart.lines.all()] == [(keepsake, 1)]
+    keepsake.refresh_from_db()
+    assert keepsake.stock == 4
+
+
+def test_a_demo_order_the_stock_cannot_fill_is_skipped_without_changes():
+    from catalog.tests.factories import CategoryFactory, ProductFactory
+
+    # Already in the database and sold out, so seeding leaves it at 0.
+    ProductFactory(
+        title="Maroon Water Bottle", category=CategoryFactory(name="Merchandise"), stock=0
+    )
+
+    output = seed()
+
+    sam_orders = demo_orders().filter(user__email="sam@buffshop.test")
+    assert sam_orders.count() == 1  # the handbook and T-shirt order; the bottle one is skipped
+    assert "Orders: 2 Placed orders created" in output
+    sam = User.objects.get(email="sam@buffshop.test")
+    assert not sam.cart.lines.exists()  # the skipped order took its cart lines back
+    assert not StockMovement.objects.filter(product__title="Maroon Water Bottle").exists()

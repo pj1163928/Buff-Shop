@@ -260,3 +260,59 @@ def test_the_database_refuses_a_zero_change_row():
 
 def test_history_reads_well_in_admin_lists(movement):
     assert str(movement) == f"{movement.product.title} +2 (Received)"
+
+
+# --- The order link (Phase 6) ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("change", "kind", "with_order", "message"),
+    [
+        (-1, MovementKind.CHECKOUT, False, "must name its order"),
+        (1, MovementKind.CANCEL, False, "must name its order"),
+        (1, MovementKind.RECEIVE, True, "doesn't belong to an order"),
+        (1, MovementKind.ADJUST, True, "doesn't belong to an order"),
+    ],
+)
+def test_checkout_and_cancel_need_an_order_and_nothing_else_takes_one(
+    change, kind, with_order, message
+):
+    from orders.tests.factories import OrderFactory
+
+    product = ProductFactory(stock=5)
+    order = OrderFactory() if with_order else None
+
+    with pytest.raises(ValueError, match=message):
+        change_stock(product, change, kind=kind, user=StaffFactory(), reason="R", order=order)
+
+    assert Product.objects.get(pk=product.pk).stock == 5
+    assert not StockMovement.objects.exists()
+
+
+def test_checkout_and_cancel_rows_link_to_their_order():
+    from orders.tests.factories import OrderFactory
+
+    product = ProductFactory(stock=5)
+    order = OrderFactory()
+    out = change_stock(product, -2, kind=MovementKind.CHECKOUT, user=order.user, order=order)
+    back = change_stock(product, 2, kind=MovementKind.CANCEL, user=order.user, order=order)
+
+    assert list(order.stock_movements.order_by("pk")) == [out, back]
+    assert product.stock == 5
+
+
+@pytest.mark.parametrize("kind", [MovementKind.CHECKOUT, MovementKind.RECEIVE])
+def test_the_database_refuses_a_row_whose_order_link_does_not_match_its_kind(kind):
+    from orders.tests.factories import OrderFactory
+
+    product = ProductFactory(stock=5)
+    order = None if kind == MovementKind.CHECKOUT else OrderFactory()
+    with pytest.raises(IntegrityError), transaction.atomic():
+        StockMovement.objects.create(
+            product=product,
+            change=-1 if kind == MovementKind.CHECKOUT else 1,
+            resulting_stock=4,
+            kind=kind,
+            user=StaffFactory(),
+            order=order,
+        )

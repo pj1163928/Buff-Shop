@@ -25,10 +25,16 @@ Read when touching stock, checkout, order status, cancellation, pickup codes, ac
 
 ## Checkout (FR-C2)
 - The cart lives in the DB per user. No stock is reserved until checkout.
-- Try every line and collect **all** short items. If any line is short, roll back and name every short item.
-- The cart is untouched on failure and emptied on success.
-- Block double submits in the browser and on the server.
-- Order lines snapshot the product name and unit price.
+- **`orders.services.place_order()`** does all of it in one `transaction.atomic()` (IMMEDIATE: SQLite's write lock from the first statement):
+  1. a `submission_token` that already made an order returns that order (`created=False`); one made by another user raises `StaleSubmission`;
+  2. only active cart lines are ordered (`contents()`); none → `EmptyCart`;
+  3. the order gets the next number for the local year and an unused pickup code (drawn again on a collision, up to 10 draws, checked under the write lock; the unique constraint is the backstop);
+  4. **every** line is tried through `change_stock(kind=CHECKOUT, order=order)`; a short line is noted (`ShortItem`) and the rest are still tried;
+  5. any short line → raise `CheckoutRefused` with all of them, which rolls back the order, its number, its lines and every deduction. The cart is untouched;
+  6. otherwise the ordered lines leave the cart. Hidden lines for discontinued products stay hidden (Phase 5 rule).
+- Order lines snapshot the product name and unit price, and the order total is summed from them, so later price or name changes never change an order.
+- Double submits are blocked twice: the button is disabled after the first click (`data-submit-once`), and the form's one-time token is unique on `Order`.
+- The concurrency test (`orders/tests/test_concurrency.py`) races real threads for the last unit: exactly one order.
 
 ## Order status
 - Flow: Placed → Preparing → Ready for Pick Up → Picked Up, plus Cancelled.
@@ -43,12 +49,12 @@ Read when touching stock, checkout, order status, cancellation, pickup codes, ac
 - Every cancel restores stock. Cancelled orders are excluded from revenue and best-sellers.
 
 ## Pickup code (FR-A2)
-- Random, 6 characters, with no 0/O or 1/I. Displayed as `K7F-29Q`. Not derived from the order number.
+- Random, 6 characters, with no 0/O or 1/I (`orders.codes`, the `secrets` module). Stored as `K7F29Q`, displayed as `K7F-29Q`. Not derived from the order number. Unique among all orders, ever.
 - The QR code encodes the same code.
 - Accept typed codes in any case, with or without the hyphen.
 - Valid only while the order is Ready. Otherwise the message is "not found", "already used" or "cancelled".
 - A match shows the customer name and items, then **Confirm Handover**.
-- **Never** put the code in email, logs or the AI assistant.
+- **Never** put the code in email, logs or the AI assistant. Messages and `__str__` use the order number. `seed_demo` doesn't print codes. Pages showing it are `never_cache`.
 
 ## Accounts
 - Lockout: `django-axes`, by email only (not IP). 5 failures cause a 15-minute lock.

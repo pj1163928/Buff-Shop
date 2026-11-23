@@ -21,6 +21,7 @@ INSTALLED_APPS = [
     "catalog",
     "stock",
     "cart",
+    "orders",
     "dashboard",
     "demo",
 ]

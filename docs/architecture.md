@@ -3,7 +3,7 @@
 Read when creating apps, models, settings or URLs, or deciding where code belongs. Full detail: [PRD › Implementation Decisions](../prd/buff-shop.md#implementation-decisions).
 
 ## Stack
-- Django + SQLite, htmx, Pillow (installed from Phase 2), `qrcode`, `django-axes`.
+- Django + SQLite, htmx, Pillow (installed from Phase 2), `qrcode` 8.2 (Phase 6), `django-axes`.
 - Tooling: pytest-django, factory_boy, pytest-cov, ruff.
 - Tailwind via the standalone CLI binary (no Node.js). See [frontend.md](frontend.md).
 
@@ -31,7 +31,7 @@ Read when creating apps, models, settings or URLs, or deciding where code belong
 
 ## Layout
 - `config/settings/{base,dev,prod}.py`, `config/urls.py` (includes each app's namespaced URLs).
-- Apps: `accounts/`, `catalog/`, `stock/`, `cart/`, `dashboard/`, `demo/` (more are added by later phases). Tests live in `<app>/tests/`.
+- Apps: `accounts/`, `catalog/`, `stock/`, `cart/`, `orders/`, `dashboard/`, `demo/`. Tests live in `<app>/tests/`.
 - `demo/` has no models: it holds `seed_demo` (`demo/seed.py` has the data and rules, the command only prints) and the demo product photos in `demo/images/`.
 - Project templates in `templates/` (`base.html`, `includes/`, `icons/`, one folder per app). Tailwind source in `tailwind/source.css`.
 
@@ -43,6 +43,9 @@ Read when creating apps, models, settings or URLs, or deciding where code belong
 | `cart:detail` | `/cart/`: the logged-in user's cart (`CartView`), active lines only, with line and cart totals |
 | `cart:add` (POST only) | `/cart/add/<product_id>/`: add `quantity` (≥ 1) of an active product, then back to the safe `next` URL (default the catalog) |
 | `cart:line` (POST only) | `/cart/lines/<product_id>/`: set a line's `quantity` (0 removes it). htmx gets `cart/_update.html`; without JS it redirects to `/cart/` with a message. 404 if the user has no line for that active product |
+| `orders:place` (POST only) | `/orders/place/`: "Place Order (Pay at Pickup)". Needs the form's one-time `token`. Success → `orders:detail` with a message; a repeat of the same token → the same order with "already placed"; short items → the cart page again (200) with every short item; empty cart or bad/foreign token → back to `/cart/` with a message |
+| `orders:detail` | `/orders/<order_number>/`: the customer's own order (also the checkout confirmation): number, status, lines, total, pickup code, QR. Another user's order → 404. `never_cache` |
+| `orders:qr` | `/orders/<order_number>/qr/`: PNG QR of the pickup code (`K7F-29Q`), owner only (404 otherwise), `never_cache` |
 | `dashboard:home` | `/dashboard/`: staff home (`DashboardHomeView`) |
 | `dashboard:product_list` | `/dashboard/products/`: every product incl. inactive, 25 per page, `?page=N`, with a "Manage stock" link per row |
 | `dashboard:product_stock` | `/dashboard/products/<pk>/stock/`: Receive Stock and Stock Adjustment forms (GET/POST) and the product's stock history, newest first, 25 per page |
@@ -57,9 +60,9 @@ Read when creating apps, models, settings or URLs, or deciding where code belong
 - Admin: Category and Product are registered; product stock is read-only there.
 
 ## Stock
-- `stock.StockMovement`: product (PROTECT), change, resulting stock, kind (`MovementKind`: checkout / cancel / receive / adjust), user (PROTECT), `created_at`, reason, `submission_token` (unique, nullable). DB constraints: change ≠ 0, unique token. Phase 6 adds a nullable `order` link.
+- `stock.StockMovement`: product (PROTECT), change, resulting stock, kind (`MovementKind`: checkout / cancel / receive / adjust), user (PROTECT), `created_at`, reason, `submission_token` (unique, nullable). `order` (PROTECT, nullable). DB constraints: change ≠ 0, unique token, and `stock_movement_order_matches_kind` (checkout and cancel rows always have an order; receive and adjust never do).
 - **History is append-only.** `save()` on an existing row, `delete()`, and queryset `update()` / `bulk_update()` / `delete()` raise `ImmutableHistoryError`. Correct a count with a new adjustment. `/admin/` shows it view-only.
-- **`stock.services.change_stock(product, change, *, kind, user, reason="", submission_token=None)`** is the one stock helper. See [business-rules.md](business-rules.md#stock-nfr-a2).
+- **`stock.services.change_stock(product, change, *, kind, user, reason="", submission_token=None, order=None)`** is the one stock helper. `order` is required for checkout and cancel, refused for receive and adjust. See [business-rules.md](business-rules.md#stock-nfr-a2).
 - Forms: `dashboard/forms.py` (`ReceiveStockForm`, `StockAdjustmentForm`, both carrying a one-time hidden token; prefixes `receive-` / `adjust-` and a hidden `action` field tell them apart on the one page).
 
 ## Cart
@@ -69,6 +72,17 @@ Read when creating apps, models, settings or URLs, or deciding where code belong
 - **`CartLine.objects.for_user(user).contents()`** (a `CartContents` with `lines`, `total`, `item_count`) and **`.item_count()`** (active units, one aggregate query) both apply `CartLine.objects.active()`, which filters through `Product.objects.active()`. Use them for anything a customer sees.
 - Header "Cart (N)": `cart.context_processors.cart_item_count` gives a lazy `cart_item_count` (one query, only if rendered, none for visitors). Views that already loaded the cart pass their own `cart_item_count`, which wins (`cart.views.cart_context`).
 - Admin: Cart with inline lines (superuser only).
+
+## Orders
+- `orders.Order`: `order_number` (unique, `BUF-<year>-<5 digits>`), user (PROTECT), `status` (`OrderStatus`: placed / preparing / ready / picked_up / cancelled; default placed), `pickup_code` (unique, 6 characters stored without the hyphen), `placed_at`, `submission_token` (unique UUID from the Place Order form). `__str__` is the order number, never the code. `.pickup_code_display` gives `K7F-29Q`; `.total` sums the lines' snapshots.
+- `orders.OrderLine`: order (CASCADE), product (PROTECT), `product_name` and `unit_price` (snapshots), quantity (≥ 1, one line per product).
+- `orders.OrderNumberSequence`: one row per year; `next_number(year)` advances it inside the checkout transaction (a refused checkout gives its number back). The year is the shop's local year (`America/Chicago`).
+- **`Order.objects.for_user(user)`** scopes every customer order lookup, so another user's order is a 404.
+- `orders/codes.py`: `PICKUP_CODE_ALPHABET` (2–9, A–Z without I and O: 32 characters), `new_pickup_code()` (the `secrets` module), `format_pickup_code()`.
+- **`orders.services.place_order(user, *, submission_token)`** is the only way to create an order. Returns `PlacedOrder(order, created)`; raises `CheckoutRefused` (`.short_items`: `ShortItem(product, requested, available)` with `.message`), `EmptyCart` or `StaleSubmission`. Rules in [business-rules.md](business-rules.md#checkout-fr-c2).
+- `orders/qr.py`: `qr_png(text)`, a 290 px PNG (10 px modules, 4-module border).
+- `orders/forms.py`: `CheckoutForm` (a hidden one-time `token`). `cart.views.cart_context()` adds a fresh one to the cart page and its htmx partial.
+- Status changes, the transition table and `OrderStatusChange` come in Phase 7. No admin pages for orders yet.
 
 ## Dashboard
 - **The one staff check** is `dashboard/access.py`: `StaffRequiredMixin` (active `is_staff`) and `SuperuserRequiredMixin` (also `is_superuser`), built on `UserPassesTestMixin`. Anonymous → redirect to login with `?next=`; logged-in without the role → 403 (`templates/403.html`, "Access denied").

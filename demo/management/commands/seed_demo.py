@@ -6,7 +6,8 @@ from demo.seed import CART_EMAIL, seed_demo
 
 class Command(BaseCommand):
     help = (
-        "Create demo accounts, products, product photos and a demo cart for the localhost demo. "
+        "Create demo accounts, products, product photos, a demo cart and Placed orders "
+        "for the localhost demo. "
         "Safe to run twice. "
         "Refuses to run unless the settings allow it (development only)."
     )
@@ -40,6 +41,17 @@ class Command(BaseCommand):
             )
         else:
             self.stdout.write(f"Cart: {CART_EMAIL}'s cart already had items (left unchanged).")
+        if report.orders_placed:
+            # Order numbers only: pickup codes are never printed.
+            self.stdout.write(
+                f"Orders: {len(report.orders_placed)} Placed orders created through checkout "
+                f"({', '.join(report.orders_placed)})."
+            )
+        else:
+            self.stdout.write(
+                "Orders: none created (the demo customers already have orders "
+                "or items in their cart)."
+            )
         self.stdout.write("")
         self.stdout.write("Demo logins (DEVELOPMENT ONLY, these passwords are public):")
         for account, status, password_works in report.accounts:

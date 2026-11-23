@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Order {{ order.order_number }}{% endblock %}
+{% block content %}
+<section aria-labelledby="order-heading">
+  <h1 id="order-heading" class="text-3xl uppercase sm:text-4xl">Order {{ order.order_number }}</h1>
+  <p class="mt-2 text-lg">
+    Status: <strong id="order-status">{{ order.get_status_display }}</strong>
+    · Placed <time datetime="{{ order.placed_at|date:'c' }}">{{ order.placed_at|date:"M j, Y, g:i a" }}</time>
+  </p>
+
+  <div class="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[20rem_1fr]">
+    <section class="card h-fit text-center" aria-labelledby="pickup-heading">
+      <h2 id="pickup-heading" class="mb-3 flex items-center justify-center gap-2 text-2xl">{% include "icons/qrcode.svg" with class="h-5 w-5" %} Pickup code</h2>
+      <p id="pickup-code" class="font-display text-5xl font-semibold tracking-[0.2em] text-maroon-900">{{ order.pickup_code_display }}</p>
+      {# 290 px PNG shown at 232 px: whole pixels per module, kept sharp. #}
+      <img src="{% url 'orders:qr' order.order_number %}" alt="QR code for pickup code {{ order.pickup_code_display }}"
+           width="232" height="232" class="mx-auto mt-4 [image-rendering:pixelated]">
+      <p class="mt-4 text-left">Show this code or the QR code at the counter when you collect your order.</p>
+      <p class="help-text text-left">Keep it private: anyone with this code can collect your order.</p>
+    </section>
+
+    <section aria-labelledby="items-heading">
+      <h2 id="items-heading" class="mb-3 flex items-center gap-2 text-2xl">{% include "icons/receipt.svg" with class="h-5 w-5" %} Items</h2>
+      <div class="overflow-x-auto rounded border border-line bg-white shadow-sm" role="region" aria-labelledby="items-caption" tabindex="0">
+        <table class="w-full min-w-[30rem] text-left">
+          <caption id="items-caption" class="sr-only">Items in order {{ order.order_number }}</caption>
+          <thead class="bg-mist font-display text-sm uppercase tracking-wider">
+            <tr>
+              <th scope="col" class="px-4 py-3">Item</th>
+              <th scope="col" class="px-4 py-3 text-right">Quantity</th>
+              <th scope="col" class="px-4 py-3 text-right">Price each</th>
+              <th scope="col" class="px-4 py-3 text-right">Line total</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-line">
+            {% for line in order.lines.all %}
+              <tr>
+                <th scope="row" class="px-4 py-3 font-normal">{{ line.product_name }}</th>
+                <td class="px-4 py-3 text-right">{{ line.quantity }}</td>
+                <td class="px-4 py-3 text-right">${{ line.unit_price }}</td>
+                <td class="px-4 py-3 text-right">${{ line.line_total }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+          <tfoot class="border-t-2 border-line font-bold">
+            <tr>
+              <th scope="row" colspan="3" class="px-4 py-3 text-right">Total</th>
+              <td id="order-total" class="px-4 py-3 text-right">${{ order.total }}</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+      <p class="mt-4 text-lg">Pay <strong>${{ order.total }}</strong> in person when you pick up your order. These prices are fixed for this order.</p>
+      <a href="{% url 'catalog:index' %}" class="btn-outline mt-6">Continue shopping</a>
+    </section>
+  </div>
+</section>
+{% endblock %}

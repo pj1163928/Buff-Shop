@@ -27,6 +27,126 @@ Each entry has this shape:
     - **Outcome:** what was built and what was kept
     - **Deviations:** recommendations overridden, follow-up questions asked
     - **Sideways:** failures, wrong turns, and how they were caught
+## 2026-11-23 — Buff Shop: Phase 6/18, Checkout
+
+### Prompts
+
+1. The `/implement` skill, given `buff-shop.md phase 6`.
+2. "Looks good move to development" (approved the brief and the three TDD
+   behaviours).
+3. "Approved, move past green and only stop on red" (approved TDD test 1 at
+   RED).
+4. "Looks good move to next red phase" (approved TDD test 2 at RED).
+5. "Looks good I also approve of the wrap change as written" (approved TDD
+   test 3 at RED, plus wrapping its crash so it is reported as a test
+   failure).
+
+### Summary
+
+- **Outcome:** a new `orders` app. "Place Order (Pay at Pickup)" on the cart
+  page creates the order in one transaction:
+  - every cart line is tried through `change_stock()`, and every short item
+    is collected
+  - if any item is short, everything rolls back, the cart is unchanged, and
+    the cart page lists every short item
+  - on success, lines snapshot the name and price, and the order gets a
+    `BUF-<year>-<5 digits>` number and a random, unique pickup code
+  - the cart is emptied, and the customer lands on the order page with the
+    code (`K7F-29Q`) and its QR code
+
+  Double submits are blocked in the browser (the button is disabled) and on
+  the server (a one-time token, unique on the order). `seed_demo` places 3
+  Placed orders through the real checkout. 391 tests pass (321 before), at
+  99% coverage. `ruff check` and `ruff format --check` are clean. Not
+  committed when this entry was written.
+- **Changes:**
+  - `orders/` (new):
+    - `models.py`: `OrderStatus`, `Order` (unique number, pickup code and
+      token), `OrderLine` (name and price snapshots), `OrderNumberSequence`
+      (per year), `Order.objects.for_user()`.
+    - `codes.py`: the 32-character alphabet without 0/O/1/I, and
+      `new_pickup_code()` using `secrets`.
+    - `services.py`: `place_order()` with `PlacedOrder`, `ShortItem`,
+      `CheckoutRefused`, `EmptyCart`, `StaleSubmission`, and the
+      collision retry.
+    - `qr.py`: `qr_png()` (290 px PNG). `forms.py`: `CheckoutForm`.
+    - `views.py`: `PlaceOrderView`, `OrderDetailView` (also the
+      confirmation), `OrderQRView`. Both order pages are `never_cache` and
+      give 404 for other users' orders.
+    - `urls.py`: an order-number path converter. Migration `0001_initial`.
+  - `orders/tests/` (new): `test_checkout_rules.py` (the 3 TDD tests),
+    `test_place_order.py`, `test_concurrency.py` (real threads),
+    `test_views.py`, `test_models.py`, `factories.py`.
+  - `stock/models.py`, `stock/services.py`: `StockMovement.order` and a DB
+    constraint: checkout and cancel rows have an order, and receive and
+    adjust rows don't. `change_stock(order=...)` enforces the same rule.
+    Migration `0002_stockmovement_order`. `stock/tests/test_change_stock.py`:
+    3 new tests.
+  - `cart/views.py`: `cart_context()` adds a fresh `CheckoutForm`.
+    `templates/cart/_cart.html`: the Place Order form.
+    `templates/cart/detail.html`: the short-item alert and the
+    disable-after-one-click script.
+  - `templates/orders/detail.html` (new). `templates/icons/qrcode.svg`,
+    `receipt.svg` (Font Awesome 6.7.2). `tailwind/source.css`: `disabled:`
+    styles on `.btn`. `static/css/site.css`: rebuilt.
+  - `config/settings/base.py`, `config/urls.py`: the `orders` app and
+    `/orders/`. `pyproject.toml`, `uv.lock`: `qrcode==8.2`.
+  - `demo/seed.py`, the `seed_demo` command: `DEMO_ORDERS` (2 for Sam,
+    1 for Jordan), placed only for a customer with no orders and an empty
+    cart. Order numbers are printed, codes never.
+    `demo/tests/test_seed_demo.py`: one test updated, 5 new.
+  - `docs/architecture.md`, `business-rules.md`, `frontend.md`,
+    `testing.md`, `workflow.md`, `CLAUDE.md`: the orders app, checkout
+    rules, URLs, seed and tests. `plans/buff-shop.md`: all eight Phase 6
+    criteria ticked.
+- **TDD:**
+  - `test_checkout_with_short_items_changes_nothing`: RED, because checkout
+    stopped at the first short item. Beta was named, but Gamma never was.
+    GREEN: every line is tried, and the refusal comes after the loop.
+  - `test_repeated_submission_creates_one_order`: RED, because the second
+    post went to `/cart/` ("Your cart is empty") instead of the order. The
+    token wasn't checked, and only the emptied cart prevented a duplicate.
+    GREEN: the token is looked up first, inside the locked transaction.
+  - `test_pickup_code_retries_on_collision`: RED was an `IntegrityError` on
+    the unique pickup code. With the user's approval, it was wrapped as
+    `pytest.fail("Checkout crashed instead of drawing a new code")`. GREEN:
+    each new code is checked against all orders under the write lock, with
+    up to 10 draws.
+- **Decisions:**
+  - The order page `/orders/<order_number>/` is the confirmation. The QR is
+    a PNG at `/orders/<order_number>/qr/`. Both are owner-only (404) and
+    `never_cache`.
+  - A short-item refusal shows the cart page again (status 200) with a
+    `role="alert"` list.
+  - Only the ordered lines leave the cart. A hidden discontinued line stays
+    hidden.
+  - There's no status-history row at checkout; `OrderStatusChange` arrives
+    with the transition table in Phase 7.
+  - The order-number year is the shop's local year (America/Chicago).
+  - A token that belongs to another user's order is refused as "out of
+    date".
+  - The demo orders use only well-stocked products, so the demo stock
+    statuses don't change. Those products end a few units below
+    `DemoProduct.stock`.
+- **Deviations:** none overridden. The user approved wrapping TDD test 3's
+  crash as a test failure.
+- **Sideways:**
+  - My first draft of `test_place_order.py` had a leftover broken
+    placeholder loop in the duplicate-constraint test. I caught it before
+    running and replaced it with a parametrised test.
+  - `test_an_empty_cart_has_no_place_order_button` failed at first: it
+    matched the words "Place Order" in the script's comment. It now checks
+    for the button text and the form action.
+  - Two new seed tests failed at first. One tried to delete seeded orders,
+    which the stock history's PROTECT link rightly refuses. The other was
+    convoluted. Both were rewritten to set up the database before the first
+    seed.
+  - `ruff check` flagged import spacing in `orders/services.py`, which
+    `--fix` corrected.
+  - The seed's idempotency was checked on a copy of the dev database in the
+    scratchpad (migrate, then seed twice: 3 orders, then none). The real
+    `db.sqlite3` wasn't touched.
+
 ## 2026-11-18 — Buff Shop: Phase 5/18, Cart
 
 ### Prompts

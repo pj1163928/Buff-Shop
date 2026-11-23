@@ -9,6 +9,7 @@ Two independent safeguards keep stock at zero or above, and each holds on its ow
 """
 
 import uuid
+from typing import TYPE_CHECKING
 
 from django.db import transaction
 from django.db.models import F
@@ -17,7 +18,10 @@ from django.utils import timezone
 from accounts.models import User
 from catalog.models import Product
 
-from .models import MovementKind, StockMovement
+from .models import ORDER_KINDS, MovementKind, StockMovement
+
+if TYPE_CHECKING:
+    from orders.models import Order
 
 # The most units one change may add or remove. Catches typos such as an extra
 # zero, and keeps absurd numbers away from the database.
@@ -46,7 +50,7 @@ class DuplicateSubmission(Exception):
     """This form submission was already recorded, so nothing was changed again."""
 
 
-def _check_request(change: int, kind: MovementKind, reason: str) -> None:
+def _check_request(change: int, kind: MovementKind, reason: str, order) -> None:
     """Refuse a change the caller should never have asked for (a programming error)."""
     if isinstance(change, bool) or not isinstance(change, int):
         raise ValueError("The stock change must be a whole number.")
@@ -60,6 +64,10 @@ def _check_request(change: int, kind: MovementKind, reason: str) -> None:
         raise ValueError(f"A {kind} must add stock.")
     if kind in _MUST_REMOVE and change > 0:
         raise ValueError(f"A {kind} must remove stock.")
+    if kind in ORDER_KINDS and order is None:
+        raise ValueError(f"A {kind} must name its order.")
+    if kind not in ORDER_KINDS and order is not None:
+        raise ValueError(f"A {kind} doesn't belong to an order.")
     if kind == MovementKind.ADJUST and not reason:
         raise ValueError("A stock adjustment needs a reason.")
     if len(reason) > MAX_REASON_LENGTH:
@@ -74,6 +82,7 @@ def change_stock(
     user: User,
     reason: str = "",
     submission_token: uuid.UUID | None = None,
+    order: "Order | None" = None,
 ) -> StockMovement:
     """Change ``product``'s stock by ``change`` units and record exactly one history row.
 
@@ -91,6 +100,8 @@ def change_stock(
         reason: required for an adjustment, optional otherwise.
         submission_token: a one-time token from the form that asked for the
             change. A token that was already used is refused.
+        order: the order a checkout or cancel belongs to. Required for those
+            two kinds and refused for receive and adjust.
 
     Returns:
         The new ``StockMovement``.
@@ -101,7 +112,7 @@ def change_stock(
         ValueError: the request breaks one of the rules above. Nothing changed.
     """
     reason = reason.strip()
-    _check_request(change, kind, reason)
+    _check_request(change, kind, reason, order)
 
     with transaction.atomic():
         # IMMEDIATE mode: this transaction holds SQLite's write lock from here
@@ -133,6 +144,7 @@ def change_stock(
             created_at=timezone.now(),
             reason=reason,
             submission_token=submission_token,
+            order=order,
         )
     product.stock = resulting
     return movement

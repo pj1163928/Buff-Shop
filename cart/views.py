@@ -15,6 +15,7 @@ from django.views import View
 from django.views.generic import TemplateView
 
 from catalog.models import Product
+from orders.forms import CheckoutForm
 
 from .forms import AddToCartForm, LineQuantityForm
 from .models import Cart, CartLine, CartUpdate, LineNotInCart, ProductUnavailable
@@ -40,10 +41,14 @@ def update_message(update: CartUpdate) -> str:
 
 
 def cart_context(user) -> dict:
-    """What the cart page and its htmx partial render."""
+    """What the cart page and its htmx partial render, including the Place Order form."""
     contents = CartLine.objects.for_user(user).contents()
     # Overrides the context processor's lazy count, so the header costs no extra query.
-    return {"cart": contents, "cart_item_count": contents.item_count}
+    return {
+        "cart": contents,
+        "cart_item_count": contents.item_count,
+        "checkout_form": CheckoutForm(),
+    }
 
 
 class CartView(LoginRequiredMixin, TemplateView):
