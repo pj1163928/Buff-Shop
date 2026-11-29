@@ -44,7 +44,9 @@ Read when creating apps, models, settings or URLs, or deciding where code belong
 | `cart:add` (POST only) | `/cart/add/<product_id>/`: add `quantity` (≥ 1) of an active product, then back to the safe `next` URL (default the catalog) |
 | `cart:line` (POST only) | `/cart/lines/<product_id>/`: set a line's `quantity` (0 removes it). htmx gets `cart/_update.html`; without JS it redirects to `/cart/` with a message. 404 if the user has no line for that active product |
 | `orders:place` (POST only) | `/orders/place/`: "Place Order (Pay at Pickup)". Needs the form's one-time `token`. Success → `orders:detail` with a message; a repeat of the same token → the same order with "already placed"; short items → the cart page again (200) with every short item; empty cart or bad/foreign token → back to `/cart/` with a message |
-| `orders:detail` | `/orders/<order_number>/`: the customer's own order (also the checkout confirmation): number, status, lines, total, pickup code, QR. Another user's order → 404. `never_cache` |
+| `orders:list` | `/orders/`: the customer's order history (`OrderListView`), newest first, 10 per page: number, status (with who cancelled), date, items, total. Never shows pickup codes. Linked as "My orders" in the header |
+| `orders:detail` | `/orders/<order_number>/`: the customer's own order (also the checkout confirmation): number, status, lines, total, pickup code and QR (hidden once Cancelled or Picked Up), the "Cancel order" link while Placed, and the status history (oldest first; changes by staff show as "Buff Shop"). Another user's order → 404. `never_cache` |
+| `orders:cancel` (GET, POST) | `/orders/<order_number>/cancel/`: GET asks "Cancel order …?"; POST cancels through `change_status(actor=CUSTOMER)`. An order that can't be cancelled (already Cancelled, or staff have started) → back to `orders:detail` with a message saying why. Another user's order → 404 |
 | `orders:qr` | `/orders/<order_number>/qr/`: PNG QR of the pickup code (`K7F-29Q`), owner only (404 otherwise), `never_cache` |
 | `dashboard:home` | `/dashboard/`: staff home (`DashboardHomeView`) |
 | `dashboard:product_list` | `/dashboard/products/`: every product incl. inactive, 25 per page, `?page=N`, with a "Manage stock" link per row |
@@ -82,7 +84,11 @@ Read when creating apps, models, settings or URLs, or deciding where code belong
 - **`orders.services.place_order(user, *, submission_token)`** is the only way to create an order. Returns `PlacedOrder(order, created)`; raises `CheckoutRefused` (`.short_items`: `ShortItem(product, requested, available)` with `.message`), `EmptyCart` or `StaleSubmission`. Rules in [business-rules.md](business-rules.md#checkout-fr-c2).
 - `orders/qr.py`: `qr_png(text)`, a 290 px PNG (10 px modules, 4-module border).
 - `orders/forms.py`: `CheckoutForm` (a hidden one-time `token`). `cart.views.cart_context()` adds a fresh one to the cart page and its htmx partial.
-- Status changes, the transition table and `OrderStatusChange` come in Phase 7. No admin pages for orders yet.
+- `Order.cancellation_source` (`CancellationSource`: customer / store) and `cancellation_reason` (the store's reason). A DB `CheckConstraint` (`orders_order_cancellation_matches_status`): a Cancelled order always has a source; any other order has neither. `.cancellation_display` gives "Cancelled by customer" or "Cancelled by store: <reason>".
+- **`orders/transitions.py`**: `Actor` (customer / staff / pickup) and **`TRANSITIONS`**, the single table of allowed moves and who may make each. `is_allowed(old, new, actor)` is the only way to ask. Rules in [business-rules.md](business-rules.md#order-status).
+- `orders.OrderStatusChange`: order (PROTECT), old and new status, `changed_by` (PROTECT), `changed_at`, reason, `is_override` (Phase 17). Append-only like stock history (`ImmutableHistoryError` from `stock.models`); a DB constraint refuses old = new.
+- **`orders.services.change_status(order, new_status, *, actor, user, reason="")`** is the only way to change a status. Returns the `OrderStatusChange`; raises `TransitionRefused`, `StaleStatus` (a subclass, with `.current`) or `ValueError` (reason over 200 characters).
+- No admin pages for orders yet.
 
 ## Dashboard
 - **The one staff check** is `dashboard/access.py`: `StaffRequiredMixin` (active `is_staff`) and `SuperuserRequiredMixin` (also `is_superuser`), built on `UserPassesTestMixin`. Anonymous → redirect to login with `?next=`; logged-in without the role → 403 (`templates/403.html`, "Access denied").

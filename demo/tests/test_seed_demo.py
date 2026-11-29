@@ -20,7 +20,7 @@ from demo.seed import (
     demo_order_units,
     stock_history_for,
 )
-from stock.models import MovementKind, StockMovement
+from stock.models import ORDER_KINDS, MovementKind, StockMovement
 
 pytestmark = pytest.mark.django_db
 
@@ -188,7 +188,7 @@ def test_seed_reaches_each_demo_stock_through_recorded_history():
     ordered = demo_order_units()
     for item in DEMO_PRODUCTS:
         product = Product.objects.get(title=item.title)
-        movements = list(product.stock_movements.exclude(kind=MovementKind.CHECKOUT).order_by("pk"))
+        movements = list(product.stock_movements.exclude(kind__in=ORDER_KINDS).order_by("pk"))
         assert product.stock == item.stock - ordered[item.title], item.title
         assert sum(m.change for m in movements) == item.stock
         assert all(m.user == staff for m in movements)
@@ -376,26 +376,48 @@ def demo_orders():
 
 
 def test_seed_places_demo_orders_through_checkout():
-    from orders.models import OrderStatus
 
     output = seed()
 
     orders = demo_orders().order_by("order_number")
-    assert orders.count() == len(DEMO_ORDERS) == 3
-    assert [o.user.email for o in orders] == [email for email, _ in DEMO_ORDERS]
-    for order, (_, items) in zip(orders, DEMO_ORDERS, strict=True):
-        assert order.status == OrderStatus.PLACED
+    assert orders.count() == len(DEMO_ORDERS) == 4
+    assert [o.user.email for o in orders] == [demo.email for demo in DEMO_ORDERS]
+    for order, demo in zip(orders, DEMO_ORDERS, strict=True):
         assert sorted((line.product_name, line.quantity) for line in order.lines.all()) == sorted(
-            items
+            demo.items
         )
         # Real checkout: one checkout movement per line, made by the customer.
-        movements = StockMovement.objects.filter(order=order)
-        assert movements.count() == len(items)
-        assert all(m.kind == MovementKind.CHECKOUT and m.user == order.user for m in movements)
+        checkouts = StockMovement.objects.filter(order=order, kind=MovementKind.CHECKOUT)
+        assert checkouts.count() == len(demo.items)
+        assert all(m.user == order.user for m in checkouts)
         assert order.order_number in output
         assert order.pickup_code not in output
         assert order.pickup_code_display not in output
-    assert "Orders: 3 Placed orders created through checkout" in output
+    assert "Orders: 4 orders created through checkout" in output
+
+
+def test_seed_includes_a_customer_cancelled_order():
+    from orders.models import OrderStatus, OrderStatusChange
+
+    output = seed()
+
+    cancelled = [demo for demo in DEMO_ORDERS if demo.cancelled]
+    orders = demo_orders().order_by("order_number")
+    statuses = [order.status for order in orders]
+    assert statuses == [
+        OrderStatus.CANCELLED if demo.cancelled else OrderStatus.PLACED for demo in DEMO_ORDERS
+    ]
+    order = demo_orders().get(status=OrderStatus.CANCELLED)
+    assert len(cancelled) == 1 and order.user.email == cancelled[0].email
+    assert order.cancellation_display == "Cancelled by customer"
+    # The real customer cancel: one history row, and the stock given back.
+    change = OrderStatusChange.objects.get(order=order)
+    assert (change.old_status, change.new_status) == (OrderStatus.PLACED, OrderStatus.CANCELLED)
+    assert change.changed_by == order.user
+    assert change.reason == "Cancelled by customer"
+    restores = StockMovement.objects.filter(order=order, kind=MovementKind.CANCEL)
+    assert sorted((m.product.title, m.change) for m in restores) == sorted(cancelled[0].items)
+    assert f"Cancelled by the customer: {order.order_number}." in output
 
 
 def test_demo_orders_keep_every_demo_stock_status():
@@ -413,7 +435,7 @@ def test_rerun_places_no_more_orders():
 
     output = seed()
 
-    assert demo_orders().count() == 3
+    assert demo_orders().count() == len(DEMO_ORDERS)
     assert dict(Product.objects.values_list("title", "stock")) == stock
     assert "Orders: none created" in output
 
@@ -448,7 +470,7 @@ def test_a_demo_order_the_stock_cannot_fill_is_skipped_without_changes():
 
     sam_orders = demo_orders().filter(user__email="sam@buffshop.test")
     assert sam_orders.count() == 1  # the handbook and T-shirt order; the bottle one is skipped
-    assert "Orders: 2 Placed orders created" in output
+    assert "Orders: 3 orders created" in output  # Sam 1, Jordan 2
     sam = User.objects.get(email="sam@buffshop.test")
     assert not sam.cart.lines.exists()  # the skipped order took its cart lines back
     assert not StockMovement.objects.filter(product__title="Maroon Water Bottle").exists()

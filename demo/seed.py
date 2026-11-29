@@ -30,9 +30,11 @@ Safe to run repeatedly. What a second run does:
   ``Cart.add()`` (capped at stock; out-of-stock items are skipped). One line
   holds the discontinued hoodie, which the cart page hides, to show that
   inactive products are dropped. The cart never changes stock.
-* **Demo orders:** a few Placed orders for Sam and Jordan, made through the
-  real checkout (``place_order()``), so they deduct stock with checkout
-  history and get real order numbers and pickup codes. A customer gets their
+* **Demo orders:** a few orders for Sam and Jordan, made through the real
+  checkout (``place_order()``), so they deduct stock with checkout history
+  and get real order numbers and pickup codes. Jordan cancels one straight
+  away through the real customer cancel (``change_status()``), which writes
+  its status history and puts its stock back; the others stay Placed. A customer gets their
   demo orders only if they have no orders at all and an empty cart (so a
   rerun adds none, and nothing left in a cart during a demo is ordered by
   mistake). An order the stock can no longer fill is skipped, changing
@@ -53,7 +55,9 @@ from django.db import transaction
 from accounts.models import User
 from cart.models import Cart, CartLine
 from catalog.models import Category, Product
-from orders.services import CheckoutRefused, EmptyCart, place_order
+from orders.models import OrderStatus
+from orders.services import CheckoutRefused, EmptyCart, change_status, place_order
+from orders.transitions import Actor
 from stock.models import MovementKind
 from stock.services import change_stock
 
@@ -298,24 +302,38 @@ DEMO_CART: list[tuple[str, int]] = [
 ]
 
 
-# Placed orders, made through the real checkout: (customer email, [(title, quantity)]).
+@dataclass(frozen=True)
+class DemoOrder:
+    """A demo order, placed through the real checkout, oldest first."""
+
+    email: str
+    items: tuple[tuple[str, int], ...]  # (product title, quantity)
+    # Cancelled by the customer straight after it is placed (its stock goes back).
+    cancelled: bool = False
+
+
 # Only well-stocked products, so every demo stock status stays as listed above.
-DEMO_ORDERS: list[tuple[str, list[tuple[str, int]]]] = [
-    ("sam@buffshop.test", [("Technical Writing Handbook", 1), ("Buffs Logo T-Shirt – Medium", 2)]),
-    ("sam@buffshop.test", [("Maroon Water Bottle", 1)]),
-    (
-        "jordan@buffshop.test",
-        [("Intro to Business Analytics (3rd ed.)", 1), ("Buff Hoodie – Small", 1)],
+DEMO_ORDERS: list[DemoOrder] = [
+    DemoOrder(
+        "sam@buffshop.test",
+        (("Technical Writing Handbook", 1), ("Buffs Logo T-Shirt – Medium", 2)),
     ),
+    DemoOrder("sam@buffshop.test", (("Maroon Water Bottle", 1),)),
+    DemoOrder(
+        "jordan@buffshop.test",
+        (("Intro to Business Analytics (3rd ed.)", 1), ("Buff Hoodie – Small", 1)),
+    ),
+    DemoOrder("jordan@buffshop.test", (("Buffs Logo T-Shirt – Medium", 1),), cancelled=True),
 ]
 
 
 def demo_order_units() -> Counter:
-    """Units of each product the demo orders take, by title."""
+    """Units of each product the demo orders keep, by title (cancelled orders gave theirs back)."""
     units: Counter = Counter()
-    for _, items in DEMO_ORDERS:
-        for title, quantity in items:
-            units[title] += quantity
+    for order in DEMO_ORDERS:
+        if not order.cancelled:
+            for title, quantity in order.items:
+                units[title] += quantity
     return units
 
 
@@ -331,8 +349,10 @@ class SeedReport:
     stock_changes_recorded: int = 0
     # Lines put in Alex's cart by this run (0 if the cart already had lines).
     cart_lines_added: int = 0
-    # Order numbers of the demo orders placed by this run.
+    # Order numbers of the demo orders placed by this run...
     orders_placed: list[str] = field(default_factory=list)
+    # ...and of those the customer then cancelled.
+    orders_cancelled: list[str] = field(default_factory=list)
 
 
 def _still_has_demo_password(user: User, account: DemoAccount) -> bool:
@@ -435,29 +455,38 @@ def _fill_demo_cart() -> int:
     return added
 
 
-def _place_demo_orders() -> list[str]:
-    """Place the demo orders for customers who have none. Returns the new order numbers."""
+def _place_demo_orders() -> tuple[list[str], list[str]]:
+    """Place the demo orders for customers who have none.
+
+    Returns the new order numbers, and those of the ones then cancelled.
+    """
     placed: list[str] = []
-    for email in dict.fromkeys(email for email, _ in DEMO_ORDERS):
+    cancelled: list[str] = []
+    for email in dict.fromkeys(order.email for order in DEMO_ORDERS):
         user = User.objects.filter(email=email, is_staff=False, is_superuser=False).first()
         if user is None or user.orders.exists():
             continue
         cart = Cart.objects.for_user(user)
         if cart.lines.exists():  # never order whatever was left in this cart
             continue
-        for _, items in (order for order in DEMO_ORDERS if order[0] == email):
+        for demo in (order for order in DEMO_ORDERS if order.email == email):
             try:
                 # Its own savepoint: a refused order also takes back its cart lines.
                 with transaction.atomic():
-                    for title, quantity in items:
+                    for title, quantity in demo.items:
                         product = Product.objects.active().filter(title=title).first()
                         if product is not None:
                             cart.add(product, quantity)
                     order = place_order(user, submission_token=uuid.uuid4()).order
+                    if demo.cancelled:
+                        # The real customer cancel: history row and stock restored.
+                        change_status(order, OrderStatus.CANCELLED, actor=Actor.CUSTOMER, user=user)
             except (CheckoutRefused, EmptyCart):
                 continue  # stock changed during a demo: skip it, nothing changed
             placed.append(order.order_number)
-    return placed
+            if demo.cancelled:
+                cancelled.append(order.order_number)
+    return placed, cancelled
 
 
 def seed_demo() -> SeedReport:
@@ -495,6 +524,6 @@ def seed_demo() -> SeedReport:
             if _attach_demo_photo(product, item):
                 report.images_attached += 1
 
-        report.orders_placed = _place_demo_orders()
+        report.orders_placed, report.orders_cancelled = _place_demo_orders()
         report.cart_lines_added = _fill_demo_cart()
     return report

@@ -4,6 +4,10 @@ An order is created only by ``orders.services.place_order()``, which deducts its
 stock in the same transaction. Each line keeps a snapshot of the product's name
 and unit price, so later price changes never change what a customer owes.
 
+An order's status changes only through ``orders.services.change_status()``,
+which follows the transition table (``orders.transitions``) and writes one
+append-only ``OrderStatusChange`` row per change.
+
 The pickup code is private (see ``orders.codes``): ``__str__`` and every
 message show the order number, never the code.
 """
@@ -16,18 +20,26 @@ from django.db.models import F
 from django.utils import timezone
 
 from catalog.models import Product
+from stock.models import ImmutableHistoryError
 
 from .codes import format_pickup_code
 
 
 class OrderStatus(models.TextChoices):
-    """Where an order is. Phase 7 adds the table of allowed moves between them."""
+    """Where an order is. The allowed moves between them are in ``orders.transitions``."""
 
     PLACED = "placed", "Placed"
     PREPARING = "preparing", "Preparing"
     READY = "ready", "Ready for Pick Up"
     PICKED_UP = "picked_up", "Picked Up"
     CANCELLED = "cancelled", "Cancelled"
+
+
+class CancellationSource(models.TextChoices):
+    """Who cancelled an order, as the customer is told."""
+
+    CUSTOMER = "customer", "Customer"
+    STORE = "store", "Store"
 
 
 def format_order_number(year: int, number: int) -> str:
@@ -79,14 +91,45 @@ class Order(models.Model):
     placed_at = models.DateTimeField(default=timezone.now, editable=False)
     # From the Place Order form. Unique, so a repeated submit can't make a second order.
     submission_token = models.UUIDField(unique=True, editable=False)
+    # Set only by orders.services.change_status(), together with the status.
+    cancellation_source = models.CharField(
+        max_length=10, choices=CancellationSource.choices, blank=True, editable=False
+    )
+    # The store's reason, shown to the customer. Empty for a customer cancel.
+    cancellation_reason = models.CharField(max_length=200, blank=True, editable=False)
 
     objects = OrderQuerySet.as_manager()
 
     class Meta:
         ordering = ["-placed_at", "-pk"]
+        constraints = [
+            # A cancelled order always says who cancelled it; any other order has no
+            # cancellation details.
+            models.CheckConstraint(
+                condition=(
+                    (models.Q(status="cancelled") & ~models.Q(cancellation_source=""))
+                    | (
+                        ~models.Q(status="cancelled")
+                        & models.Q(cancellation_source="", cancellation_reason="")
+                    )
+                ),
+                name="orders_order_cancellation_matches_status",
+            ),
+        ]
 
     def __str__(self) -> str:
         return self.order_number
+
+    @property
+    def cancellation_display(self) -> str:
+        """Who cancelled the order and why, as the customer sees it. Empty if not cancelled."""
+        if self.cancellation_source == CancellationSource.CUSTOMER:
+            return "Cancelled by customer"
+        if self.cancellation_source == CancellationSource.STORE:
+            if self.cancellation_reason:
+                return f"Cancelled by store: {self.cancellation_reason}"
+            return "Cancelled by store"
+        return ""
 
     @property
     def pickup_code_display(self) -> str:
@@ -126,3 +169,58 @@ class OrderLine(models.Model):
     @property
     def line_total(self) -> Decimal:
         return self.unit_price * self.quantity
+
+
+class OrderStatusChangeQuerySet(models.QuerySet):
+    """Read-only in bulk: ``update()``, ``bulk_update()`` and ``delete()`` refuse."""
+
+    def update(self, **kwargs):
+        raise ImmutableHistoryError("Order history can't be edited.")
+
+    def bulk_update(self, objs, fields, batch_size=None):
+        raise ImmutableHistoryError("Order history can't be edited.")
+
+    def delete(self):
+        raise ImmutableHistoryError("Order history can't be deleted.")
+
+
+class OrderStatusChange(models.Model):
+    """One change to an order's status: who, when, from what, to what, and why.
+
+    Written only by ``orders.services.change_status()``, in the same transaction
+    as the change itself. Append-only, like stock history.
+    """
+
+    order = models.ForeignKey(Order, on_delete=models.PROTECT, related_name="status_changes")
+    old_status = models.CharField(max_length=10, choices=OrderStatus.choices)
+    new_status = models.CharField(max_length=10, choices=OrderStatus.choices)
+    changed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="order_status_changes"
+    )
+    changed_at = models.DateTimeField(default=timezone.now, editable=False)
+    reason = models.CharField(max_length=200, blank=True)
+    # A superuser override (Phase 17) rather than a move from the transition table.
+    is_override = models.BooleanField(default=False)
+
+    objects = OrderStatusChangeQuerySet.as_manager()
+
+    class Meta:
+        ordering = ["-changed_at", "-pk"]
+        constraints = [
+            models.CheckConstraint(
+                condition=~models.Q(old_status=models.F("new_status")),
+                name="orders_status_change_changes_status",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.order}: {self.get_old_status_display()} → {self.get_new_status_display()}"
+
+    def save(self, *args, **kwargs) -> None:
+        """Insert only: an existing history row is never saved again."""
+        if not self._state.adding:
+            raise ImmutableHistoryError("Order history can't be edited.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ImmutableHistoryError("Order history can't be deleted.")

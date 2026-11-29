@@ -6,7 +6,7 @@ from demo.seed import CART_EMAIL, seed_demo
 
 class Command(BaseCommand):
     help = (
-        "Create demo accounts, products, product photos, a demo cart and Placed orders "
+        "Create demo accounts, products, product photos, a demo cart and demo orders "
         "for the localhost demo. "
         "Safe to run twice. "
         "Refuses to run unless the settings allow it (development only)."
@@ -44,9 +44,14 @@ class Command(BaseCommand):
         if report.orders_placed:
             # Order numbers only: pickup codes are never printed.
             self.stdout.write(
-                f"Orders: {len(report.orders_placed)} Placed orders created through checkout "
+                f"Orders: {len(report.orders_placed)} orders created through checkout "
                 f"({', '.join(report.orders_placed)})."
             )
+            if report.orders_cancelled:
+                self.stdout.write(
+                    f"  Cancelled by the customer: {', '.join(report.orders_cancelled)}. "
+                    "The rest are Placed."
+                )
         else:
             self.stdout.write(
                 "Orders: none created (the demo customers already have orders "

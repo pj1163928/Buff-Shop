@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Cancel order {{ order.order_number }}{% endblock %}
+{% block content %}
+<section aria-labelledby="cancel-heading" class="mx-auto max-w-2xl">
+  <h1 id="cancel-heading" class="text-3xl uppercase sm:text-4xl">Cancel order {{ order.order_number }}?</h1>
+  <div class="card mt-6">
+    <p>These items go back on sale, and you won't owe anything for this order. <strong>You can't undo a cancellation</strong>: to get them again, place a new order.</p>
+    <h2 class="mt-6 mb-2 text-xl">Items in this order</h2>
+    <ul class="list-disc pl-6">
+      {% for line in order.lines.all %}<li>{{ line.quantity }} × {{ line.product_name }}</li>{% endfor %}
+    </ul>
+    <p class="mt-4 font-bold">Total: ${{ order.total }}</p>
+    <div class="mt-6 flex flex-wrap gap-3">
+      <form method="post" action="{% url 'orders:cancel' order.order_number %}">
+        {% csrf_token %}
+        <button type="submit" class="btn-primary">{% include "icons/ban.svg" %} Yes, cancel this order</button>
+      </form>
+      <a href="{% url 'orders:detail' order.order_number %}" class="btn-outline">Keep my order</a>
+    </div>
+  </div>
+</section>
+{% endblock %}

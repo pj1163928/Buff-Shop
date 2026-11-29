@@ -280,11 +280,11 @@ Customers see their order history with date, items, total and status. Each order
 
 ### Acceptance criteria
 
-- [ ] The transition table is the single source of allowed moves and actors. A table-driven test covers every allowed and disallowed pair for every actor.
-- [ ] A customer can cancel only while the order is Placed. Stock is restored, with a cancel stock movement.
-- [ ] Every status change writes one OrderStatusChange row with who, when, old status, new status and reason.
-- [ ] Requesting another user's order, its QR or its cancel action returns 404.
-- [ ] `seed_demo` includes a customer-cancelled order.
+- [x] The transition table is the single source of allowed moves and actors. A table-driven test covers every allowed and disallowed pair for every actor.
+- [x] A customer can cancel only while the order is Placed. Stock is restored, with a cancel stock movement.
+- [x] Every status change writes one OrderStatusChange row with who, when, old status, new status and reason.
+- [x] Requesting another user's order, its QR or its cancel action returns 404.
+- [x] `seed_demo` includes a customer-cancelled order.
 
 ### TDD
 

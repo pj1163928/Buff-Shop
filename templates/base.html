@@ -42,6 +42,12 @@
                   Cart (<span id="cart-count">{{ cart_item_count }}</span><span class="sr-only"> items</span>)
                 </a>
               </li>
+              <li>
+                <a href="{% url 'orders:list' %}" class="nav-link"{% if request.resolver_match.namespace == 'orders' %} aria-current="page"{% endif %}>
+                  {% include "icons/receipt.svg" %}
+                  My orders
+                </a>
+              </li>
               <li class="inline-flex min-h-11 items-center gap-2 px-3 text-sm">
                 {% include "icons/user.svg" %}
                 <span>Hi, {{ user.first_name }}</span>

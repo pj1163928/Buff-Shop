@@ -1,0 +1,6 @@
+{# An order's status in words (never colour alone). A cancelled order also says who cancelled it and why. #}
+{% if order.status == "cancelled" %}
+  <span class="inline-flex items-center gap-1.5 font-bold text-danger">{% include "icons/ban.svg" %}<span>{{ order.cancellation_display }}</span></span>
+{% else %}
+  <span class="font-bold">{{ order.get_status_display }}</span>
+{% endif %}

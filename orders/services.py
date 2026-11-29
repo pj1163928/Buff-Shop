@@ -1,4 +1,8 @@
-"""Checkout: turning a customer's cart into an order. ``place_order()`` is the only way in."""
+"""Order workflows.
+
+* ``place_order()`` turns a customer's cart into an order. It is the only way in.
+* ``change_status()`` moves an order to another status. It is the only way to.
+"""
 
 import uuid
 from dataclasses import dataclass
@@ -13,7 +17,16 @@ from stock.models import MovementKind
 from stock.services import InsufficientStock, change_stock
 
 from . import codes
-from .models import Order, OrderLine, OrderNumberSequence, format_order_number
+from .models import (
+    CancellationSource,
+    Order,
+    OrderLine,
+    OrderNumberSequence,
+    OrderStatus,
+    OrderStatusChange,
+    format_order_number,
+)
+from .transitions import Actor, is_allowed
 
 # A collision is about a one-in-a-million event while there are a thousand
 # orders, so a handful of draws is plenty; running out means something is broken.
@@ -149,3 +162,137 @@ def place_order(user: User, *, submission_token: uuid.UUID) -> PlacedOrder:
             raise CheckoutRefused(short_items)
         CartLine.objects.filter(pk__in=[line.pk for line in lines]).delete()
     return PlacedOrder(order, created=True)
+
+
+# The history reason for a customer cancel. Customers are never asked for one.
+CUSTOMER_CANCEL_REASON = "Cancelled by customer"
+
+
+class TransitionRefused(Exception):
+    """The move isn't allowed (by the transition table, or for this user). Nothing changed."""
+
+
+class StaleStatus(TransitionRefused):
+    """The order's status changed since it was loaded, so the move wasn't made.
+
+    ``current`` is the order's status in the database at that moment.
+    """
+
+    def __init__(self, order: Order, current: OrderStatus):
+        self.order = order
+        self.current = current
+        super().__init__(f"Order {order} has changed: it is now {current.label}.")
+
+
+MAX_STATUS_REASON_LENGTH = 200
+
+
+def _check_actor(order: Order, actor: Actor, user: User) -> None:
+    """Refuse a user who isn't the actor they claim to be (a backstop to the views)."""
+    if actor == Actor.CUSTOMER and user.pk != order.user_id:
+        raise TransitionRefused(
+            f"Only the customer who placed order {order} can act as its customer."
+        )
+    if actor == Actor.STAFF and not (user.is_active and user.is_staff):
+        raise TransitionRefused("Only active staff can act as staff.")
+
+
+def change_status(
+    order: Order,
+    new_status: OrderStatus,
+    *,
+    actor: Actor,
+    user: User,
+    reason: str = "",
+) -> OrderStatusChange:
+    """Move ``order`` to ``new_status``, as ``actor``. The one way to change an order's status.
+
+    The move must be in the transition table (``orders.transitions``) for
+    ``actor``. ``order.status`` is the status the caller saw; the move is made
+    from that status only. All in one transaction (which holds SQLite's write
+    lock in IMMEDIATE mode):
+
+    1. One conditional UPDATE: "set the new status WHERE the status is still
+       the one the caller saw". If the order changed in the meantime, nothing
+       is changed and ``StaleStatus`` says what it is now. So two people acting
+       on the same order at once can't both succeed.
+    2. Exactly one ``OrderStatusChange`` row: who, when, old, new and reason.
+    3. A move into Cancelled also records who cancelled it (customer or store)
+       on the order and puts every line's units back through ``change_stock()``
+       (one cancel movement per line, linked to the order).
+
+    Args:
+        order: the order to move. Its status, and its cancellation details on
+            a cancel, are updated on success.
+        new_status: where it should go.
+        actor: who is asking. ``Actor.PICKUP`` is always refused here: Picked
+            Up is reached only through pickup verification.
+        user: the person making the change. For ``Actor.CUSTOMER`` it must be
+            the order's customer; for ``Actor.STAFF``, an active staff member.
+        reason: why, trimmed, at most 200 characters. A customer cancel is
+            always recorded as "Cancelled by customer", whatever is passed.
+
+    Returns:
+        The new ``OrderStatusChange``.
+
+    Raises:
+        StaleStatus: the order isn't in the status the caller saw any more.
+            Nothing changed. (A subclass of ``TransitionRefused``.)
+        TransitionRefused: the table doesn't allow this move for ``actor``, or
+            ``user`` isn't that actor. Nothing changed.
+        ValueError: the reason is too long. Nothing changed.
+    """
+    old_status = OrderStatus(order.status)
+    new_status = OrderStatus(new_status)
+    actor = Actor(actor)
+    reason = reason.strip()
+    if actor == Actor.PICKUP:
+        # The handover has its own route, which checks the pickup code first.
+        raise TransitionRefused("Picked Up is reached only through pickup verification.")
+    if not is_allowed(old_status, new_status, actor):
+        raise TransitionRefused(
+            f"{actor} can't move order {order} from {old_status.label} to {new_status.label}."
+        )
+    _check_actor(order, actor, user)
+    if actor == Actor.CUSTOMER and new_status == OrderStatus.CANCELLED:
+        reason = CUSTOMER_CANCEL_REASON  # customers aren't asked for a reason
+    if len(reason) > MAX_STATUS_REASON_LENGTH:
+        raise ValueError(f"The reason can't be longer than {MAX_STATUS_REASON_LENGTH} characters.")
+
+    fields = {"status": new_status}
+    if new_status == OrderStatus.CANCELLED:
+        # Saved in the same UPDATE as the status: the database requires a
+        # cancelled order to say who cancelled it.
+        if actor == Actor.CUSTOMER:
+            fields |= {"cancellation_source": CancellationSource.CUSTOMER}
+        else:
+            fields |= {"cancellation_source": CancellationSource.STORE}
+            fields |= {"cancellation_reason": reason}
+
+    with transaction.atomic():
+        # The conditional UPDATE: it applies only if the order is still in the
+        # status the caller saw, so two people acting at once can't both succeed.
+        updated = Order.objects.filter(pk=order.pk, status=old_status).update(**fields)
+        if updated != 1:
+            current = Order.objects.values_list("status", flat=True).get(pk=order.pk)
+            raise StaleStatus(order, OrderStatus(current))
+        # If this insert fails, the status UPDATE above rolls back with it.
+        change = OrderStatusChange.objects.create(
+            order=order,
+            old_status=old_status,
+            new_status=new_status,
+            changed_by=user,
+            changed_at=timezone.now(),
+            reason=reason,
+        )
+        if new_status == OrderStatus.CANCELLED:
+            # Every cancel puts its units back, through the one stock helper, in
+            # this same transaction. The conditional UPDATE above lets only one
+            # cancel succeed, so stock is restored once.
+            for line in order.lines.select_related("product"):
+                change_stock(
+                    line.product, line.quantity, kind=MovementKind.CANCEL, user=user, order=order
+                )
+    for name, value in fields.items():
+        setattr(order, name, value)
+    return change

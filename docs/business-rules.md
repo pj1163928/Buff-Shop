@@ -38,7 +38,7 @@ Read when touching stock, checkout, order status, cancellation, pickup codes, ac
 
 ## Order status
 - Flow: Placed → Preparing → Ready for Pick Up → Picked Up, plus Cancelled.
-- **All** allowed moves live in one transition table, with the actor for each:
+- **All** allowed moves live in one transition table, `orders.transitions.TRANSITIONS`, with the actor for each. Never compare statuses to decide what's allowed; ask `is_allowed()`:
   - staff forward one step
   - staff undo one step (Ready → Preparing, Preparing → Placed)
   - Ready → Picked Up **only** through pickup verification
@@ -47,6 +47,13 @@ Read when touching stock, checkout, order status, cancellation, pickup codes, ac
 - Superuser override: any status except out of Cancelled. Reason required. Into Cancelled restores stock.
 - Every change logs who, when, old status, new status and reason.
 - Every cancel restores stock. Cancelled orders are excluded from revenue and best-sellers.
+- **`orders.services.change_status()`** makes every move. In one `transaction.atomic()` (IMMEDIATE: SQLite's write lock):
+  1. refuses `Actor.PICKUP` (Picked Up is reached only through pickup verification, Phase 10), any move the table doesn't allow, a customer acting on someone else's order, and a "staff" user who isn't active staff (`TransitionRefused`);
+  2. one conditional UPDATE, `filter(pk=…, status=<the status the caller saw>).update(…)`, checked for exactly one row, else `StaleStatus` with the current status. So two people acting at once can't both succeed, and a cancel restores stock once;
+  3. writes **exactly one** `OrderStatusChange`. If it fails, the UPDATE rolls back;
+  4. a move into Cancelled saves who cancelled (customer or store, plus the store's reason) in the same UPDATE, and returns every line's units through `change_stock(kind=CANCEL, order=order)`.
+- A customer cancel needs no reason: its history reason is always "Cancelled by customer". Staff cancel's required reason is enforced from Phase 8.
+- Customers see changes made by staff as "Buff Shop", never a staff name.
 
 ## Pickup code (FR-A2)
 - Random, 6 characters, with no 0/O or 1/I (`orders.codes`, the `secrets` module). Stored as `K7F29Q`, displayed as `K7F-29Q`. Not derived from the order number. Unique among all orders, ever.

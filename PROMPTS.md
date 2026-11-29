@@ -27,6 +27,90 @@ Each entry has this shape:
     - **Outcome:** what was built and what was kept
     - **Deviations:** recommendations overridden, follow-up questions asked
     - **Sideways:** failures, wrong turns, and how they were caught
+## 2026-11-29 — Buff Shop: Phase 7/18, Order history and customer cancel
+
+### Prompts
+
+1. The `/implement` skill, given `buff-shop.md phase 7`.
+2. "Looks good move to TDD only stopping at RED" (approved the brief and the
+   three TDD behaviours; stop only at each RED, not after GREEN).
+3. "Looks good move to next test" (approved TDD test 1 at RED).
+4. "Looks good move to the last red test" (approved TDD test 2 at RED).
+5. "Looks good move to development" (approved TDD test 3 at RED).
+
+### Summary
+
+- **Outcome:** customers get "My orders" (`/orders/`), newest first, 10 per
+  page, with date, items, total and status, including who cancelled. The
+  order page adds a status history and, while the order is Placed, a
+  "Cancel order" link to a confirmation page. The transition table
+  (`orders/transitions.py`) and `change_status()` are now the only way to
+  change an order's status. Each change is one conditional UPDATE, writes one
+  append-only `OrderStatusChange`, and on a cancel restores stock through
+  `change_stock()`. `seed_demo` adds a fourth order, for Jordan, cancelled by
+  the customer. 519 tests pass (391 before), at 99% coverage. `ruff check`
+  and `ruff format --check` are clean. Not committed when this entry was
+  written.
+- **Changes:**
+  - `orders/transitions.py` (new): `Actor` (customer / staff / pickup),
+    `TRANSITIONS` and `is_allowed()`.
+  - `orders/models.py`: `CancellationSource`;
+    `Order.cancellation_source` / `cancellation_reason`, with a DB
+    constraint tying them to the Cancelled status and `.cancellation_display`;
+    `OrderStatusChange` (append-only, old ≠ new constraint). Migration
+    `0002_status_history`.
+  - `orders/services.py`: `change_status()`, `TransitionRefused`,
+    `StaleStatus`, `CUSTOMER_CANCEL_REASON`.
+  - `orders/views.py`, `orders/urls.py`: `OrderListView` (`orders:list`),
+    `OrderCancelView` (`orders:cancel`, GET confirm and POST), and the order
+    page's `can_cancel` and `history`.
+  - Templates: `orders/list.html`, `orders/cancel.html` and
+    `orders/_status.html` (new); `orders/detail.html` (status with who
+    cancelled, cancel link, status history, and the code and QR hidden once
+    Cancelled or Picked Up); `base.html` ("My orders" in the header).
+    `static/css/site.css` rebuilt.
+  - `demo/seed.py`, `seed_demo.py`: `DemoOrder`, with Jordan's cancelled
+    order; `demo_order_units()` leaves out cancelled orders; new output line.
+  - Tests: `orders/tests/test_status_rules.py` (the 3 TDD tests),
+    `test_change_status.py`, `test_history_and_cancel_views.py`;
+    `OrderFactory(status=…)`; seed tests updated, plus a new one for the
+    cancelled order; `walk_fixture_urls.py` includes the orders URLs.
+  - Docs: `architecture.md`, `business-rules.md`, `frontend.md`,
+    `testing.md`, `workflow.md`; `CLAUDE.md` current state; plan criteria
+    ticked.
+- **TDD:** (1) `test_transition_table`, 75 cases (every from/to/actor), checked
+  against the test's own copy of the PRD's list; it was red with an empty
+  table. (2) `test_status_change_writes_history`: one row with customer,
+  time, Placed → Cancelled and "Cancelled by customer". (3)
+  `test_customer_cancel_restores_stock`: +2 stock and one cancel movement
+  linked to the order. Each was shown at RED and approved.
+- **Decisions:**
+  - Customer cancel uses a confirmation page, not a one-click button,
+    because a cancel can't be undone.
+  - Picked Up is in the table for the pickup actor only, and
+    `change_status()` refuses that actor. Phase 10 adds the real route.
+  - The staff-cancel reason is left to Phase 8, so its TDD test still starts
+    red. The override is left to Phase 17.
+  - Customers see staff changes as "Buff Shop", never a staff name.
+  - `change_status()` also refuses a customer acting on someone else's
+    order, and a non-staff "staff" user, as a backstop to the views.
+  - Cancelled and Picked Up orders hide the pickup code and QR on the order
+    page.
+- **Deviations:** none. The brief and all three RED tests were approved as
+  written.
+- **Sideways:**
+  - The first GREEN attempt for test 1 failed 4 cancel cases on the new DB
+    constraint (a cancelled order must say who cancelled it). Fixed by
+    saving the cancellation source in the same UPDATE.
+  - The cancelled demo order first used Lab Safety Goggles, which broke two
+    seed tests (Alex's cart and the goggles' exact history). Switched to the
+    T-shirt.
+  - One view test expected a raw apostrophe in a message that Django
+    escapes (`&#x27;`); a mechanical fix to the test.
+  - The seed was run twice on a scratch database (in the scratchpad, through
+    a temporary settings file that was then deleted) so the real
+    `db.sqlite3` wasn't changed.
+
 ## 2026-11-23 — Buff Shop: Phase 6/18, Checkout
 
 ### Prompts

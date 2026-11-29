@@ -4,19 +4,25 @@
 <section aria-labelledby="order-heading">
   <h1 id="order-heading" class="text-3xl uppercase sm:text-4xl">Order {{ order.order_number }}</h1>
   <p class="mt-2 text-lg">
-    Status: <strong id="order-status">{{ order.get_status_display }}</strong>
+    Status: <strong id="order-status">{% if order.status == "cancelled" %}{{ order.cancellation_display }}{% else %}{{ order.get_status_display }}{% endif %}</strong>
     · Placed <time datetime="{{ order.placed_at|date:'c' }}">{{ order.placed_at|date:"M j, Y, g:i a" }}</time>
   </p>
 
   <div class="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[20rem_1fr]">
     <section class="card h-fit text-center" aria-labelledby="pickup-heading">
       <h2 id="pickup-heading" class="mb-3 flex items-center justify-center gap-2 text-2xl">{% include "icons/qrcode.svg" with class="h-5 w-5" %} Pickup code</h2>
-      <p id="pickup-code" class="font-display text-5xl font-semibold tracking-[0.2em] text-maroon-900">{{ order.pickup_code_display }}</p>
-      {# 290 px PNG shown at 232 px: whole pixels per module, kept sharp. #}
-      <img src="{% url 'orders:qr' order.order_number %}" alt="QR code for pickup code {{ order.pickup_code_display }}"
-           width="232" height="232" class="mx-auto mt-4 [image-rendering:pixelated]">
-      <p class="mt-4 text-left">Show this code or the QR code at the counter when you collect your order.</p>
-      <p class="help-text text-left">Keep it private: anyone with this code can collect your order.</p>
+      {% if order.status == "cancelled" %}
+        <p id="pickup-closed" class="text-left">This order is cancelled, so there is nothing to collect and its pickup code no longer works.</p>
+      {% elif order.status == "picked_up" %}
+        <p id="pickup-closed" class="text-left">You collected this order. Its pickup code has been used and no longer works.</p>
+      {% else %}
+        <p id="pickup-code" class="font-display text-5xl font-semibold tracking-[0.2em] text-maroon-900">{{ order.pickup_code_display }}</p>
+        {# 290 px PNG shown at 232 px: whole pixels per module, kept sharp. #}
+        <img src="{% url 'orders:qr' order.order_number %}" alt="QR code for pickup code {{ order.pickup_code_display }}"
+             width="232" height="232" class="mx-auto mt-4 [image-rendering:pixelated]">
+        <p class="mt-4 text-left">Show this code or the QR code at the counter when you collect your order.</p>
+        <p class="help-text text-left">Keep it private: anyone with this code can collect your order.</p>
+      {% endif %}
     </section>
 
     <section aria-labelledby="items-heading">
@@ -50,8 +56,43 @@
           </tfoot>
         </table>
       </div>
-      <p class="mt-4 text-lg">Pay <strong>${{ order.total }}</strong> in person when you pick up your order. These prices are fixed for this order.</p>
-      <a href="{% url 'catalog:index' %}" class="btn-outline mt-6">Continue shopping</a>
+      {% if order.status == "cancelled" %}
+        <p class="mt-4 text-lg">This order is cancelled, so you don't owe anything for it.</p>
+      {% elif order.status == "picked_up" %}
+        <p class="mt-4 text-lg">You collected this order. Its total was <strong>${{ order.total }}</strong>.</p>
+      {% else %}
+        <p class="mt-4 text-lg">Pay <strong>${{ order.total }}</strong> in person when you pick up your order. These prices are fixed for this order.</p>
+      {% endif %}
+
+      {% if can_cancel %}
+        <section class="card mt-6" aria-labelledby="cancel-heading">
+          <h2 id="cancel-heading" class="text-xl">Changed your mind?</h2>
+          <p class="mt-2">You can cancel this order until we start preparing it. No reason needed.</p>
+          <a href="{% url 'orders:cancel' order.order_number %}" class="btn-outline mt-4">{% include "icons/ban.svg" %} Cancel order</a>
+        </section>
+      {% endif %}
+
+      <section class="mt-8" aria-labelledby="history-heading">
+        <h2 id="history-heading" class="mb-3 flex items-center gap-2 text-2xl">{% include "icons/clock-rotate-left.svg" with class="h-5 w-5" %} Status history</h2>
+        <ol id="status-history" class="space-y-3 border-l-2 border-line pl-5">
+          <li>
+            <p class="font-bold">Placed</p>
+            <p class="text-muted"><time datetime="{{ order.placed_at|date:'c' }}">{{ order.placed_at|date:"M j, Y, g:i a" }}</time> · by you</p>
+          </li>
+          {% for change in history %}
+            <li>
+              <p class="font-bold">{{ change.get_new_status_display }}</p>
+              <p class="text-muted"><time datetime="{{ change.changed_at|date:'c' }}">{{ change.changed_at|date:"M j, Y, g:i a" }}</time> · by {% if change.changed_by_id == order.user_id %}you{% else %}Buff Shop{% endif %}</p>
+              {% if change.new_status == "cancelled" and order.cancellation_reason %}<p>Reason: {{ order.cancellation_reason }}</p>{% endif %}
+            </li>
+          {% endfor %}
+        </ol>
+      </section>
+
+      <div class="mt-8 flex flex-wrap gap-3">
+        <a href="{% url 'orders:list' %}" class="btn-outline">{% include "icons/receipt.svg" %} All my orders</a>
+        <a href="{% url 'catalog:index' %}" class="btn-outline">Continue shopping</a>
+      </div>
     </section>
   </div>
 </section>
