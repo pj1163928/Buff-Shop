@@ -17,6 +17,7 @@ from demo.seed import (
     DEMO_IMAGE_DIR,
     DEMO_ORDERS,
     DEMO_PRODUCTS,
+    STORE_CANCEL_REASON,
     demo_order_units,
     stock_history_for,
 )
@@ -376,11 +377,10 @@ def demo_orders():
 
 
 def test_seed_places_demo_orders_through_checkout():
-
     output = seed()
 
     orders = demo_orders().order_by("order_number")
-    assert orders.count() == len(DEMO_ORDERS) == 4
+    assert orders.count() == len(DEMO_ORDERS) == 6
     assert [o.user.email for o in orders] == [demo.email for demo in DEMO_ORDERS]
     for order, demo in zip(orders, DEMO_ORDERS, strict=True):
         assert sorted((line.product_name, line.quantity) for line in order.lines.all()) == sorted(
@@ -393,31 +393,54 @@ def test_seed_places_demo_orders_through_checkout():
         assert order.order_number in output
         assert order.pickup_code not in output
         assert order.pickup_code_display not in output
-    assert "Orders: 4 orders created through checkout" in output
+    assert "Orders: 6 orders created through checkout:" in output
 
 
-def test_seed_includes_a_customer_cancelled_order():
-    from orders.models import OrderStatus, OrderStatusChange
+def test_seed_has_orders_in_placed_preparing_ready_and_both_kinds_of_cancel():
+    from orders.models import OrderStatus
 
     output = seed()
 
-    cancelled = [demo for demo in DEMO_ORDERS if demo.cancelled]
     orders = demo_orders().order_by("order_number")
-    statuses = [order.status for order in orders]
-    assert statuses == [
-        OrderStatus.CANCELLED if demo.cancelled else OrderStatus.PLACED for demo in DEMO_ORDERS
+    assert [order.status for order in orders] == [demo.status for demo in DEMO_ORDERS]
+    shown = [order.cancellation_display or order.get_status_display() for order in orders]
+    assert shown == [
+        "Placed",
+        "Preparing",
+        "Ready for Pick Up",
+        "Placed",
+        "Cancelled by customer",
+        f"Cancelled by store: {STORE_CANCEL_REASON}",
     ]
-    order = demo_orders().get(status=OrderStatus.CANCELLED)
-    assert len(cancelled) == 1 and order.user.email == cancelled[0].email
-    assert order.cancellation_display == "Cancelled by customer"
-    # The real customer cancel: one history row, and the stock given back.
-    change = OrderStatusChange.objects.get(order=order)
-    assert (change.old_status, change.new_status) == (OrderStatus.PLACED, OrderStatus.CANCELLED)
-    assert change.changed_by == order.user
-    assert change.reason == "Cancelled by customer"
-    restores = StockMovement.objects.filter(order=order, kind=MovementKind.CANCEL)
-    assert sorted((m.product.title, m.change) for m in restores) == sorted(cancelled[0].items)
-    assert f"Cancelled by the customer: {order.order_number}." in output
+    for order, status in zip(orders, shown, strict=True):
+        assert f"  {order.order_number}  {status}" in output
+    assert demo_orders().placed().count() == 2  # the dashboard's "Orders (2)"
+    assert orders.filter(status=OrderStatus.CANCELLED).count() == 2
+
+
+def test_every_demo_status_move_is_recorded_by_the_right_person():
+    from orders.models import OrderStatusChange
+
+    seed()
+
+    staff = User.objects.get(email=STAFF.email)
+    orders = demo_orders().order_by("order_number")
+    for order, demo in zip(orders, DEMO_ORDERS, strict=True):
+        changes = OrderStatusChange.objects.filter(order=order).order_by("pk")
+        assert [(c.new_status, c.reason) for c in changes] == [
+            (move.status, move.reason or ("Cancelled by customer" if move.by == "customer" else ""))
+            for move in demo.moves
+        ]
+        for change, move in zip(changes, demo.moves, strict=True):
+            assert change.changed_by == (order.user if move.by == "customer" else staff)
+
+
+def test_every_demo_cancel_gives_its_stock_back():
+    seed()
+    for order, demo in zip(demo_orders().order_by("order_number"), DEMO_ORDERS, strict=True):
+        restores = StockMovement.objects.filter(order=order, kind=MovementKind.CANCEL)
+        expected = sorted(demo.items) if demo.cancelled else []
+        assert sorted((m.product.title, m.change) for m in restores) == expected
 
 
 def test_demo_orders_keep_every_demo_stock_status():
@@ -452,7 +475,9 @@ def test_a_customer_with_items_in_their_cart_gets_no_demo_orders():
     seed()
 
     assert not demo_orders().filter(user=jordan).exists()
-    assert demo_orders().filter(user__email="sam@buffshop.test").count() == 2
+    assert demo_orders().filter(user__email="sam@buffshop.test").count() == sum(
+        demo.email == "sam@buffshop.test" for demo in DEMO_ORDERS
+    )
     assert [(line.product, line.quantity) for line in jordan.cart.lines.all()] == [(keepsake, 1)]
     keepsake.refresh_from_db()
     assert keepsake.stock == 4
@@ -468,9 +493,10 @@ def test_a_demo_order_the_stock_cannot_fill_is_skipped_without_changes():
 
     output = seed()
 
-    sam_orders = demo_orders().filter(user__email="sam@buffshop.test")
-    assert sam_orders.count() == 1  # the handbook and T-shirt order; the bottle one is skipped
-    assert "Orders: 3 orders created" in output  # Sam 1, Jordan 2
+    # Sam's and Jordan's water bottle orders are skipped; their other orders go through.
+    assert demo_orders().filter(user__email="sam@buffshop.test").count() == 2
+    assert demo_orders().filter(user__email="jordan@buffshop.test").count() == 2
+    assert "Orders: 4 orders created" in output
     sam = User.objects.get(email="sam@buffshop.test")
     assert not sam.cart.lines.exists()  # the skipped order took its cart lines back
     assert not StockMovement.objects.filter(product__title="Maroon Water Bottle").exists()

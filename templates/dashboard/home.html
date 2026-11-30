@@ -12,5 +12,12 @@
     </h2>
     <p class="mt-2">Every product, active or not, with its stock and status.</p>
   </li>
+  <li class="card">
+    <h2 class="flex items-center gap-2 text-xl">
+      {% include "icons/receipt.svg" with class="h-5 w-5" %}
+      <a href="{% url 'dashboard:order_list' %}">Orders</a>
+    </h2>
+    <p class="mt-2"><strong id="home-placed-count">{{ placed_order_count }}</strong> new order{{ placed_order_count|pluralize }} waiting to be prepared. Move orders through their statuses, or cancel them with a reason.</p>
+  </li>
 </ul>
 {% endblock %}

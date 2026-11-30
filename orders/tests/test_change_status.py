@@ -227,10 +227,27 @@ def test_a_failed_stock_restore_rolls_back_the_whole_cancel(monkeypatch):
     assert not OrderStatusChange.objects.exists()
 
 
-def test_store_cancel_without_a_reason_still_says_who_cancelled():
-    # Phase 8 makes the staff reason required; the label never comes out blank.
+@pytest.mark.parametrize("reason", ["", "   "])
+def test_a_staff_cancel_without_a_reason_is_refused(reason):
+    """The backstop to the dashboard form: the customer is always told why."""
+    product = ProductFactory(stock=5)
     order = OrderFactory(status=OrderStatus.PREPARING)
-    change_status(order, OrderStatus.CANCELLED, actor=Actor.STAFF, user=StaffFactory())
+    OrderLineFactory(order=order, product=product, quantity=2)
+    with pytest.raises(ValueError, match="needs a reason"):
+        change_status(
+            order, OrderStatus.CANCELLED, actor=Actor.STAFF, user=StaffFactory(), reason=reason
+        )
+    order.refresh_from_db()
+    product.refresh_from_db()
+    assert order.status == OrderStatus.PREPARING
+    assert product.stock == 5
+    assert not OrderStatusChange.objects.exists()
+    assert not StockMovement.objects.exists()
+
+
+def test_a_store_cancel_label_never_comes_out_blank():
+    # change_status() always stores a reason now; the label still copes without one.
+    order = OrderFactory(status=OrderStatus.CANCELLED, cancellation_source=CancellationSource.STORE)
     assert order.cancellation_display == "Cancelled by store"
     assert OrderFactory().cancellation_display == ""
 

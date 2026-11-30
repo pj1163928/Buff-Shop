@@ -75,6 +75,10 @@ class OrderQuerySet(models.QuerySet):
         """Only ``user``'s orders. Every customer order lookup starts here."""
         return self.filter(user=user)
 
+    def placed(self) -> "OrderQuerySet":
+        """Orders in Placed: new orders that staff haven't started yet ("Orders (N)")."""
+        return self.filter(status=OrderStatus.PLACED)
+
 
 class Order(models.Model):
     """One customer order, paid in person at pickup."""

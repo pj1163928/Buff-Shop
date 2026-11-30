@@ -1,21 +1,9 @@
-from django.urls import path, register_converter
+from django.urls import path
 
-from . import views
-
-
-class OrderNumberConverter:
-    """Matches an order number such as ``BUF-2026-01042`` in a URL."""
-
-    regex = r"BUF-[0-9]{4}-[0-9]{5,}"
-
-    def to_python(self, value: str) -> str:
-        return value
-
-    def to_url(self, value: str) -> str:
-        return value
-
-
-register_converter(OrderNumberConverter, "order_number")
+from . import (
+    converters,  # noqa: F401  (registers <order_number:…>)
+    views,
+)
 
 app_name = "orders"
 

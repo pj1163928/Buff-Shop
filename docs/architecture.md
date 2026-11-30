@@ -51,6 +51,10 @@ Read when creating apps, models, settings or URLs, or deciding where code belong
 | `dashboard:home` | `/dashboard/`: staff home (`DashboardHomeView`) |
 | `dashboard:product_list` | `/dashboard/products/`: every product incl. inactive, 25 per page, `?page=N`, with a "Manage stock" link per row |
 | `dashboard:product_stock` | `/dashboard/products/<pk>/stock/`: Receive Stock and Stock Adjustment forms (GET/POST) and the product's stock history, newest first, 25 per page |
+| `dashboard:order_list` | `/dashboard/orders/`: every order, newest first, 25 per page, `?status=<value>&page=N`. Filter links per status with counts ("All (N)", "Placed (N)", …); an unknown status shows all |
+| `dashboard:order_detail` | `/dashboard/orders/<order_number>/`: customer (name, email), items, total, status, and the actions open now. **Never shows the pickup code** |
+| `dashboard:order_advance` / `dashboard:order_undo` (POST only) | `/dashboard/orders/<order_number>/advance/` and `…/undo/`: one step forward / back. The form's hidden `status` is the status the page showed; the move is made from it only. Back to `order_detail` with a message |
+| `dashboard:order_cancel` (POST only) | `/dashboard/orders/<order_number>/cancel/`: staff cancel with a required `reason` (≤ 200). A missing or long reason re-renders the order page (200) with the error; otherwise back to `order_detail` with a message |
 | admin | `/admin/`, superuser only |
 
 ## Catalog
@@ -79,15 +83,16 @@ Read when creating apps, models, settings or URLs, or deciding where code belong
 - `orders.Order`: `order_number` (unique, `BUF-<year>-<5 digits>`), user (PROTECT), `status` (`OrderStatus`: placed / preparing / ready / picked_up / cancelled; default placed), `pickup_code` (unique, 6 characters stored without the hyphen), `placed_at`, `submission_token` (unique UUID from the Place Order form). `__str__` is the order number, never the code. `.pickup_code_display` gives `K7F-29Q`; `.total` sums the lines' snapshots.
 - `orders.OrderLine`: order (CASCADE), product (PROTECT), `product_name` and `unit_price` (snapshots), quantity (≥ 1, one line per product).
 - `orders.OrderNumberSequence`: one row per year; `next_number(year)` advances it inside the checkout transaction (a refused checkout gives its number back). The year is the shop's local year (`America/Chicago`).
-- **`Order.objects.for_user(user)`** scopes every customer order lookup, so another user's order is a 404.
+- **`Order.objects.for_user(user)`** scopes every customer order lookup, so another user's order is a 404. `Order.objects.placed()` is the orders in Placed (the dashboard's "Orders (N)"; Phase 15's alert reuses it).
+- `orders/converters.py` registers the `<order_number:…>` URL converter once; both `orders/urls.py` and `dashboard/urls.py` import it (Django refuses a second registration).
 - `orders/codes.py`: `PICKUP_CODE_ALPHABET` (2–9, A–Z without I and O: 32 characters), `new_pickup_code()` (the `secrets` module), `format_pickup_code()`.
 - **`orders.services.place_order(user, *, submission_token)`** is the only way to create an order. Returns `PlacedOrder(order, created)`; raises `CheckoutRefused` (`.short_items`: `ShortItem(product, requested, available)` with `.message`), `EmptyCart` or `StaleSubmission`. Rules in [business-rules.md](business-rules.md#checkout-fr-c2).
 - `orders/qr.py`: `qr_png(text)`, a 290 px PNG (10 px modules, 4-module border).
 - `orders/forms.py`: `CheckoutForm` (a hidden one-time `token`). `cart.views.cart_context()` adds a fresh one to the cart page and its htmx partial.
 - `Order.cancellation_source` (`CancellationSource`: customer / store) and `cancellation_reason` (the store's reason). A DB `CheckConstraint` (`orders_order_cancellation_matches_status`): a Cancelled order always has a source; any other order has neither. `.cancellation_display` gives "Cancelled by customer" or "Cancelled by store: <reason>".
-- **`orders/transitions.py`**: `Actor` (customer / staff / pickup) and **`TRANSITIONS`**, the single table of allowed moves and who may make each. `is_allowed(old, new, actor)` is the only way to ask. Rules in [business-rules.md](business-rules.md#order-status).
+- **`orders/transitions.py`**: `Actor` (customer / staff / pickup) and **`TRANSITIONS`**, the single table of allowed moves and who may make each. `is_allowed(old, new, actor)` is the only way to ask. `next_step(status, actor)` / `previous_step(status, actor)` give the advance and undo targets: the neighbour in `FLOW` (Placed → Preparing → Ready → Picked Up) if the table allows it, else None (so staff never get a step to Picked Up). Rules in [business-rules.md](business-rules.md#order-status).
 - `orders.OrderStatusChange`: order (PROTECT), old and new status, `changed_by` (PROTECT), `changed_at`, reason, `is_override` (Phase 17). Append-only like stock history (`ImmutableHistoryError` from `stock.models`); a DB constraint refuses old = new.
-- **`orders.services.change_status(order, new_status, *, actor, user, reason="")`** is the only way to change a status. Returns the `OrderStatusChange`; raises `TransitionRefused`, `StaleStatus` (a subclass, with `.current`) or `ValueError` (reason over 200 characters).
+- **`orders.services.change_status(order, new_status, *, actor, user, reason="")`** is the only way to change a status. Returns the `OrderStatusChange`; raises `TransitionRefused`, `StaleStatus` (a subclass, with `.current`) or `ValueError` (reason over 200 characters, or a staff cancel with no reason).
 - No admin pages for orders yet.
 
 ## Dashboard
@@ -95,6 +100,8 @@ Read when creating apps, models, settings or URLs, or deciding where code belong
 - **Every dashboard view is class-based and puts the mixin first** in its bases, so the check runs in `dispatch()` before any handler, for every HTTP method, and before any object lookup (a customer gets 403, not 404).
 - **Every new dashboard route must be registered** in `dashboard/tests/routes.py` (name, methods, sample kwargs, `superuser_only`), or the access test fails. See [testing.md](testing.md).
 - Staff product queries do **not** use `active()`: staff see every product.
+- "Orders (N)" in the dashboard menu: `dashboard.context_processors.placed_order_count` gives a lazy `placed_order_count` (one query, only if rendered, active staff only). `DashboardHomeView` passes its own plain number, which wins.
+- Staff order actions (`dashboard/views.py`): `OrderActionView` (POST only) is the base of `OrderAdvanceView`, `OrderUndoView` and `OrderCancelView`. It reads the status the page showed from the form (`OrderActionForm`, a hidden `status`), works out the target from that, sets `order.status` to it and calls `change_status(actor=STAFF)`, so a stale click gets `StaleStatus` ("has changed since you opened it"), never a skipped step. `StaffCancelForm` adds the required `reason`. `staff_order_context()` builds the order page's context for the detail view and a refused cancel.
 
 ## Accounts
 - `accounts.User` (`AbstractUser` with `username = None`). `USERNAME_FIELD = "email"`, first and last name required.

@@ -50,6 +50,8 @@ TEMPLATES = [
                 "django.contrib.messages.context_processors.messages",
                 # "Cart (N)" in the header: lazy, one query, logged-in users only.
                 "cart.context_processors.cart_item_count",
+                # "Orders (N)" in the dashboard menu: lazy, one query, staff only.
+                "dashboard.context_processors.placed_order_count",
             ],
         },
     },

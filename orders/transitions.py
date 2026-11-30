@@ -43,3 +43,37 @@ TRANSITIONS: dict[tuple[OrderStatus, OrderStatus], frozenset[Actor]] = {
 def is_allowed(old: OrderStatus, new: OrderStatus, actor: Actor) -> bool:
     """Whether ``actor`` may move an order from ``old`` to ``new``."""
     return actor in TRANSITIONS.get((OrderStatus(old), OrderStatus(new)), frozenset())
+
+
+# The normal forward flow, in order. It only says which way is "forward";
+# whether a step is allowed, and for whom, is still decided by TRANSITIONS.
+FLOW: tuple[OrderStatus, ...] = (_S.PLACED, _S.PREPARING, _S.READY, _S.PICKED_UP)
+
+
+def next_step(status: OrderStatus, actor: Actor) -> OrderStatus | None:
+    """The status one step forward from ``status`` that ``actor`` may move to, if any.
+
+    For staff that is Placed → Preparing → Ready for Pick Up. It is None from
+    Ready (only pickup verification reaches Picked Up), and from Picked Up or
+    Cancelled.
+    """
+    return _neighbour(status, actor, +1)
+
+
+def previous_step(status: OrderStatus, actor: Actor) -> OrderStatus | None:
+    """The status one step back from ``status`` that ``actor`` may undo to, if any.
+
+    For staff: Ready → Preparing and Preparing → Placed. None otherwise.
+    """
+    return _neighbour(status, actor, -1)
+
+
+def _neighbour(status: OrderStatus, actor: Actor, direction: int) -> OrderStatus | None:
+    status = OrderStatus(status)
+    if status not in FLOW:
+        return None
+    index = FLOW.index(status) + direction
+    if not 0 <= index < len(FLOW):
+        return None
+    candidate = FLOW[index]
+    return candidate if is_allowed(status, candidate, actor) else None

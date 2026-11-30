@@ -6,6 +6,8 @@ access test fails.
 
 from django.urls import path
 
+from orders import converters  # noqa: F401  (registers <order_number:…>)
+
 from . import views
 
 app_name = "dashboard"
@@ -14,4 +16,25 @@ urlpatterns = [
     path("", views.DashboardHomeView.as_view(), name="home"),
     path("products/", views.ProductListView.as_view(), name="product_list"),
     path("products/<int:pk>/stock/", views.ProductStockView.as_view(), name="product_stock"),
+    path("orders/", views.OrderListView.as_view(), name="order_list"),
+    path(
+        "orders/<order_number:order_number>/",
+        views.StaffOrderDetailView.as_view(),
+        name="order_detail",
+    ),
+    path(
+        "orders/<order_number:order_number>/advance/",
+        views.OrderAdvanceView.as_view(),
+        name="order_advance",
+    ),
+    path(
+        "orders/<order_number:order_number>/undo/",
+        views.OrderUndoView.as_view(),
+        name="order_undo",
+    ),
+    path(
+        "orders/<order_number:order_number>/cancel/",
+        views.OrderCancelView.as_view(),
+        name="order_cancel",
+    ),
 ]

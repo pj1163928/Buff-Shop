@@ -27,6 +27,103 @@ Each entry has this shape:
     - **Outcome:** what was built and what was kept
     - **Deviations:** recommendations overridden, follow-up questions asked
     - **Sideways:** failures, wrong turns, and how they were caught
+## 2026-11-30 — Buff Shop: Phase 8/18, Staff order management
+
+### Prompts
+
+1. The `/implement` skill, given `buff-shop phase 8`.
+2. "Yes continue to TDD only stopping on red" (approved the brief and the two
+   TDD behaviours; stop only at each RED, not after GREEN).
+3. "Looks good make it pass and move to next red phase" (approved TDD test 1
+   at RED).
+4. "make it pass and finish the phase" (approved TDD test 2 at RED).
+
+### Summary
+
+- **Outcome:** staff get `/dashboard/orders/` (every order, newest first, 25
+  per page, filter links per status with counts) and an order page with the
+  customer, items, total and status. On it: one "Mark as <next>" button
+  (Placed → Preparing → Ready for Pick Up), one "Undo: back to <previous>"
+  button, and a "Cancel order" form with a required reason the customer sees
+  as "Cancelled by store: <reason>". Cancel restores stock. The dashboard menu
+  shows "Orders (N)" for orders in Placed. Every action goes through
+  `change_status()` and writes one history row. `seed_demo` now makes 6
+  orders: 2 Placed, 1 Preparing, 1 Ready, 1 cancelled by the customer and 1
+  by the store. 600 tests pass (519 before), at 99% coverage. `ruff check`
+  and `ruff format --check` are clean. Not committed when this entry was
+  written.
+- **Changes:**
+  - `orders/converters.py` (new): the `<order_number:…>` converter, moved out
+    of `orders/urls.py` so `dashboard/urls.py` can use it too.
+  - `orders/transitions.py`: `FLOW`, `next_step()` and `previous_step()` (the
+    advance and undo targets, always checked with `is_allowed()`).
+  - `orders/models.py`: `Order.objects.placed()`.
+  - `orders/services.py`: `change_status()` refuses a staff cancel with a
+    blank reason (`ValueError`).
+  - `dashboard/views.py`, `urls.py`, `forms.py`: `OrderListView`,
+    `StaffOrderDetailView`, and `OrderActionView` with `OrderAdvanceView`,
+    `OrderUndoView` and `OrderCancelView` (POST only); `OrderActionForm`
+    (hidden `status`) and `StaffCancelForm` (required reason). The home view
+    passes a plain new-order count.
+  - `dashboard/context_processors.py` (new) and `config/settings/base.py`:
+    the lazy `placed_order_count` for "Orders (N)".
+  - Templates: `dashboard/order_list.html` and `order_detail.html` (new);
+    `dashboard/base.html` (Orders menu entry) and `home.html` (Orders card).
+    `static/css/site.css` rebuilt.
+  - `demo/seed.py`, `seed_demo.py`: `DemoMove` / `DemoOrder.moves`, two new
+    orders and staff moves by Casey; the command lists each order with its
+    status.
+  - Tests: `dashboard/tests/test_order_rules.py` (the 2 TDD tests),
+    `dashboard/tests/test_orders.py`, `orders/tests/test_steps.py`; five
+    routes in `dashboard/tests/routes.py`; seed tests updated, plus new ones
+    for the statuses, who made each move, and stock coming back on cancel;
+    the Phase 7 test that cancelled without a reason replaced by one that
+    expects the refusal.
+  - Docs: `architecture.md`, `business-rules.md`, `frontend.md`,
+    `testing.md`, `workflow.md`; `CLAUDE.md` current state; plan criteria
+    ticked.
+- **TDD:** (1) `test_staff_cancel_requires_reason`: an empty and a blank
+  reason are refused with nothing changed; with a reason the order is
+  Cancelled, stock is back and the customer's page shows "Cancelled by store:
+  Damaged in storage". It was red because the reason was still optional (302
+  instead of 200). (2) `test_stale_status_change_is_refused`: two staff, both
+  seeing Placed, click advance; the order ends Preparing with one history row
+  and the second gets "has changed since you opened it". Each was shown at
+  RED and approved.
+- **Decisions:**
+  - Staff pages never show the pickup code, because staff must check the code
+    the customer brings.
+  - Every action form carries the status the page showed, and the move is
+    made from it only. That is what stops a double click skipping a status.
+  - Advance, undo and cancel are three POST-only routes that redirect back
+    with a message. Cancel sits on the order page, not a separate
+    confirmation page, because typing a reason is already deliberate.
+  - A blank staff reason is refused by the form and by `change_status()`, so
+    later callers (Phase 14's "cancel these too") can't skip it.
+  - An unknown `?status=` shows every order.
+  - The demo store cancel is from Preparing, with a customer-facing reason.
+- **Deviations:** none. The brief and both RED tests were approved as
+  written.
+- **Sideways:**
+  - The scaffolding already contained the stale-status protection, so TDD
+    test 2 would have passed at once. To get an honest RED, the view was
+    switched to a naive version (target from the current DB status) and the
+    user was told; GREEN restored the one line.
+  - Django drops `Meta.ordering` from a query with an aggregate (`Sum` for
+    the item count), so the list wasn't newest first and pagination warned.
+    Caught by the ordering test; fixed with an explicit `order_by()`.
+  - `pluralize` can't read the lazy count, so the home page said "2 new
+    order". Caught by a test; the home view now passes a plain number.
+  - A Ready demo order first used Lab Safety Goggles, which broke the same
+    two seed tests as in Phase 7. Switched to the business analytics text.
+  - `static/css/site.css` was already modified before the phase (an
+    unminified watcher build); `tailwind build` replaced it with the normal
+    minified build.
+  - The seed was run twice on a scratch database and media folder in the
+    scratchpad, so the real `db.sqlite3` and `media/` weren't changed.
+  - The README status line still says Phases 1–3; it wasn't in this phase's
+    scope and was left as it was.
+
 ## 2026-11-29 — Buff Shop: Phase 7/18, Order history and customer cancel
 
 ### Prompts

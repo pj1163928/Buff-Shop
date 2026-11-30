@@ -229,8 +229,9 @@ def change_status(
             Up is reached only through pickup verification.
         user: the person making the change. For ``Actor.CUSTOMER`` it must be
             the order's customer; for ``Actor.STAFF``, an active staff member.
-        reason: why, trimmed, at most 200 characters. A customer cancel is
-            always recorded as "Cancelled by customer", whatever is passed.
+        reason: why, trimmed, at most 200 characters. Required for a staff
+            cancel (the customer sees it). A customer cancel is always
+            recorded as "Cancelled by customer", whatever is passed.
 
     Returns:
         The new ``OrderStatusChange``.
@@ -240,7 +241,8 @@ def change_status(
             Nothing changed. (A subclass of ``TransitionRefused``.)
         TransitionRefused: the table doesn't allow this move for ``actor``, or
             ``user`` isn't that actor. Nothing changed.
-        ValueError: the reason is too long. Nothing changed.
+        ValueError: the reason is too long, or missing from a staff cancel.
+            Nothing changed.
     """
     old_status = OrderStatus(order.status)
     new_status = OrderStatus(new_status)
@@ -256,6 +258,9 @@ def change_status(
     _check_actor(order, actor, user)
     if actor == Actor.CUSTOMER and new_status == OrderStatus.CANCELLED:
         reason = CUSTOMER_CANCEL_REASON  # customers aren't asked for a reason
+    if actor == Actor.STAFF and new_status == OrderStatus.CANCELLED and not reason:
+        # The customer is shown the store's reason, so it can't be left out.
+        raise ValueError("A staff cancel needs a reason, which the customer will see.")
     if len(reason) > MAX_STATUS_REASON_LENGTH:
         raise ValueError(f"The reason can't be longer than {MAX_STATUS_REASON_LENGTH} characters.")
 

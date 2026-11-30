@@ -1,0 +1,70 @@
+{% extends "dashboard/base.html" %}
+{% block title %}Orders{% if current_status %}: {{ current_status.label }}{% endif %} · Dashboard{% endblock %}
+{% block dashboard_content %}
+<div class="mb-4">
+  <h1 class="text-3xl uppercase sm:text-4xl">Orders</h1>
+  <p class="mt-2 max-w-2xl">Every order, newest first. Open one to move it to its next status, undo a step, or cancel it. Scroll the table sideways on a small screen.</p>
+</div>
+
+<nav aria-label="Filter orders by status" class="mb-6">
+  <ul class="flex flex-wrap gap-2" role="list" id="status-filters">
+    {% for filter in status_filters %}
+      <li>
+        <a href="{{ filter.url }}" class="dash-link border border-line"{% if filter.current %} aria-current="page"{% endif %}>{{ filter.label }} ({{ filter.count }})</a>
+      </li>
+    {% endfor %}
+  </ul>
+</nav>
+
+{% if page_obj.paginator.count %}
+  <p class="mb-3 text-muted">Showing {{ page_obj.start_index }}–{{ page_obj.end_index }} of {{ page_obj.paginator.count }} order{{ page_obj.paginator.count|pluralize }}{% if current_status %} in {{ current_status.label }}{% endif %}</p>
+{% endif %}
+
+{% if orders %}
+  <div class="overflow-x-auto rounded border border-line bg-white shadow-sm" role="region" aria-labelledby="orders-caption" tabindex="0">
+    <table class="w-full min-w-[50rem] text-left">
+      <caption id="orders-caption" class="sr-only">{% if current_status %}{{ current_status.label }} orders{% else %}All orders{% endif %}, newest first</caption>
+      <thead class="bg-mist font-display text-sm uppercase tracking-wider">
+        <tr>
+          <th scope="col" class="px-4 py-3">Order</th>
+          <th scope="col" class="px-4 py-3">Status</th>
+          <th scope="col" class="px-4 py-3">Customer</th>
+          <th scope="col" class="px-4 py-3">Placed</th>
+          <th scope="col" class="px-4 py-3 text-right">Items</th>
+          <th scope="col" class="px-4 py-3 text-right">Total</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-line">
+        {% for order in orders %}
+          <tr id="order-{{ order.order_number }}">
+            <th scope="row" class="px-4 py-3 whitespace-nowrap"><a href="{% url 'dashboard:order_detail' order.order_number %}" class="inline-flex min-h-6 items-center font-bold">{{ order.order_number }}</a></th>
+            <td class="px-4 py-3">{% include "orders/_status.html" %}</td>
+            <td class="px-4 py-3">{{ order.user.get_full_name }}</td>
+            <td class="px-4 py-3 whitespace-nowrap"><time datetime="{{ order.placed_at|date:'c' }}">{{ order.placed_at|date:"M j, Y, g:i a" }}</time></td>
+            <td class="px-4 py-3 text-right">{{ order.item_count }}</td>
+            <td class="px-4 py-3 text-right whitespace-nowrap">${{ order.total }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  {% if is_paginated %}
+    <nav aria-label="Order pages" class="mt-8 flex flex-wrap items-center justify-between gap-3">
+      {% if page_obj.has_previous %}
+        <a href="?{% if current_status %}status={{ current_status.value }}&amp;{% endif %}page={{ page_obj.previous_page_number }}" rel="prev" class="btn-outline">{% include "icons/chevron-left.svg" %} Previous<span class="sr-only"> page</span></a>
+      {% else %}
+        <span></span>
+      {% endif %}
+      <p class="font-bold">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</p>
+      {% if page_obj.has_next %}
+        <a href="?{% if current_status %}status={{ current_status.value }}&amp;{% endif %}page={{ page_obj.next_page_number }}" rel="next" class="btn-outline">Next<span class="sr-only"> page</span> {% include "icons/chevron-right.svg" %}</a>
+      {% else %}
+        <span></span>
+      {% endif %}
+    </nav>
+  {% endif %}
+{% else %}
+  <p class="card">{% if current_status %}There are no orders in {{ current_status.label }}.{% else %}There are no orders yet.{% endif %}</p>
+{% endif %}
+{% endblock %}

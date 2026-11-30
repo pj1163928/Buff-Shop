@@ -4,6 +4,8 @@ import uuid
 
 from django import forms
 
+from orders.models import OrderStatus
+from orders.services import MAX_STATUS_REASON_LENGTH
 from stock.models import MovementKind
 from stock.services import MAX_REASON_LENGTH, MAX_STOCK_CHANGE
 
@@ -92,3 +94,32 @@ class StockAdjustmentForm(StockChangeForm):
 STOCK_FORMS: dict[str, type[StockChangeForm]] = {
     form.action: form for form in (ReceiveStockForm, StockAdjustmentForm)
 }
+
+
+# --- Order actions -------------------------------------------------------------------
+
+
+class OrderActionForm(forms.Form):
+    """Advance or undo: carries the status the staff member saw on the page.
+
+    The move is made from that status only, so a double click, or two staff
+    acting at once, can't skip a status (``change_status()`` refuses a stale one).
+    """
+
+    status = forms.ChoiceField(choices=OrderStatus.choices, widget=forms.HiddenInput)
+
+
+class StaffCancelForm(OrderActionForm):
+    """Cancel by staff: the status seen, plus the reason the customer will read."""
+
+    reason = forms.CharField(
+        label="Reason for cancelling",
+        max_length=MAX_STATUS_REASON_LENGTH,
+        widget=forms.Textarea(attrs={"rows": 3}),
+        help_text=(
+            "The customer sees this on their order as “Cancelled by store: …”. "
+            f"At most {MAX_STATUS_REASON_LENGTH} characters."
+        ),
+        # CharField strips spaces first, so a blank reason counts as missing.
+        error_messages={"required": "Enter a reason for cancelling. The customer will see it."},
+    )

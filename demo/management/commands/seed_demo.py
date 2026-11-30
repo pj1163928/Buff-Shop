@@ -44,14 +44,10 @@ class Command(BaseCommand):
         if report.orders_placed:
             # Order numbers only: pickup codes are never printed.
             self.stdout.write(
-                f"Orders: {len(report.orders_placed)} orders created through checkout "
-                f"({', '.join(report.orders_placed)})."
+                f"Orders: {len(report.orders_placed)} orders created through checkout:"
             )
-            if report.orders_cancelled:
-                self.stdout.write(
-                    f"  Cancelled by the customer: {', '.join(report.orders_cancelled)}. "
-                    "The rest are Placed."
-                )
+            for number, status in report.orders_placed:
+                self.stdout.write(f"  {number}  {status}")
         else:
             self.stdout.write(
                 "Orders: none created (the demo customers already have orders "

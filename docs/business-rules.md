@@ -52,7 +52,9 @@ Read when touching stock, checkout, order status, cancellation, pickup codes, ac
   2. one conditional UPDATE, `filter(pk=…, status=<the status the caller saw>).update(…)`, checked for exactly one row, else `StaleStatus` with the current status. So two people acting at once can't both succeed, and a cancel restores stock once;
   3. writes **exactly one** `OrderStatusChange`. If it fails, the UPDATE rolls back;
   4. a move into Cancelled saves who cancelled (customer or store, plus the store's reason) in the same UPDATE, and returns every line's units through `change_stock(kind=CANCEL, order=order)`.
-- A customer cancel needs no reason: its history reason is always "Cancelled by customer". Staff cancel's required reason is enforced from Phase 8.
+- A customer cancel needs no reason: its history reason is always "Cancelled by customer". **A staff cancel needs a reason** (the customer sees "Cancelled by store: <reason>"): the dashboard form requires it, and `change_status()` refuses a blank one (`ValueError`) as the backstop.
+- **Staff actions (Phase 8) carry the status the page showed.** Advance and undo work out their target from it (`next_step()` / `previous_step()`), and `change_status()` moves from it only, so a double click or two staff acting at once can't skip a status: the second gets "Order … has changed since you opened it". No staff button ever offers Picked Up.
+- Staff order pages never show the pickup code: staff check the code the customer brings.
 - Customers see changes made by staff as "Buff Shop", never a staff name.
 
 ## Pickup code (FR-A2)

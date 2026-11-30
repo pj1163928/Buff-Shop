@@ -315,13 +315,13 @@ Every action goes through the transition table, so each change still writes its 
 
 ### Acceptance criteria
 
-- [ ] The status filter and the "Orders (N)" count are correct for each status.
-- [ ] Advance and undo follow the transition table. No button offers Picked Up, and moves the table doesn't allow are refused on the server.
-- [ ] Staff cancel needs a reason, is refused once the order is Picked Up, and restores stock with a cancel movement.
-- [ ] The customer's order page shows "Cancelled by store: <reason>".
-- [ ] Each action writes exactly one OrderStatusChange row.
-- [ ] New dashboard routes pass the persistent access test.
-- [ ] `seed_demo` has orders in Placed, Preparing, Ready and store-cancelled.
+- [x] The status filter and the "Orders (N)" count are correct for each status.
+- [x] Advance and undo follow the transition table. No button offers Picked Up, and moves the table doesn't allow are refused on the server.
+- [x] Staff cancel needs a reason, is refused once the order is Picked Up, and restores stock with a cancel movement.
+- [x] The customer's order page shows "Cancelled by store: <reason>".
+- [x] Each action writes exactly one OrderStatusChange row.
+- [x] New dashboard routes pass the persistent access test.
+- [x] `seed_demo` has orders in Placed, Preparing, Ready and store-cancelled.
 
 ### TDD
 

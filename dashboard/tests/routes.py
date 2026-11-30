@@ -29,8 +29,15 @@ GET = frozenset({"GET"})
 GET_POST = frozenset({"GET", "POST"})
 POST = frozenset({"POST"})
 
+ORDER = {"order_number": "BUF-2026-00001"}
+
 DASHBOARD_ROUTES: dict[str, RouteSpec] = {
     "dashboard:home": RouteSpec(GET),
     "dashboard:product_list": RouteSpec(GET),
     "dashboard:product_stock": RouteSpec(GET_POST, kwargs={"pk": 1}),
+    "dashboard:order_list": RouteSpec(GET),
+    "dashboard:order_detail": RouteSpec(GET, kwargs=ORDER),
+    "dashboard:order_advance": RouteSpec(POST, kwargs=ORDER),
+    "dashboard:order_undo": RouteSpec(POST, kwargs=ORDER),
+    "dashboard:order_cancel": RouteSpec(POST, kwargs=ORDER),
 }

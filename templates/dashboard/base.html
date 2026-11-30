@@ -17,6 +17,12 @@
           Products
         </a>
       </li>
+      <li>
+        <a href="{% url 'dashboard:order_list' %}" class="dash-link"{% if request.resolver_match.url_name|slice:":6" == "order_" %} aria-current="page"{% endif %}>
+          {% include "icons/receipt.svg" %}
+          Orders (<span id="placed-order-count">{{ placed_order_count }}</span><span class="sr-only"> new</span>)
+        </a>
+      </li>
     </ul>
   </nav>
   <div class="min-w-0 flex-1">

@@ -32,13 +32,14 @@ Safe to run repeatedly. What a second run does:
   inactive products are dropped. The cart never changes stock.
 * **Demo orders:** a few orders for Sam and Jordan, made through the real
   checkout (``place_order()``), so they deduct stock with checkout history
-  and get real order numbers and pickup codes. Jordan cancels one straight
-  away through the real customer cancel (``change_status()``), which writes
-  its status history and puts its stock back; the others stay Placed. A customer gets their
-  demo orders only if they have no orders at all and an empty cart (so a
-  rerun adds none, and nothing left in a cart during a demo is ordered by
-  mistake). An order the stock can no longer fill is skipped, changing
-  nothing. Pickup codes are never printed.
+  and get real order numbers and pickup codes. Some then move on through the
+  real ``change_status()`` (each move writes its status history): the demo
+  staff account moves orders to Preparing and Ready for Pick Up and cancels
+  one with a reason, and Jordan cancels one as the customer. Every cancel
+  puts its stock back. A customer gets their demo orders only if they have
+  no orders at all and an empty cart (so a rerun adds none, and nothing left
+  in a cart during a demo is ordered by mistake). An order the stock can no
+  longer fill is skipped, changing nothing. Pickup codes are never printed.
 * Nothing else in the database is touched.
 """
 
@@ -303,27 +304,79 @@ DEMO_CART: list[tuple[str, int]] = [
 
 
 @dataclass(frozen=True)
+class DemoMove:
+    """One status change made to a demo order after checkout, through ``change_status()``."""
+
+    status: OrderStatus
+    by: Actor  # Actor.CUSTOMER (the order's customer) or Actor.STAFF (the demo staff account)
+    reason: str = ""
+
+
+def by_staff(status: OrderStatus, reason: str = "") -> DemoMove:
+    return DemoMove(status, Actor.STAFF, reason)
+
+
+CUSTOMER_CANCEL = DemoMove(OrderStatus.CANCELLED, Actor.CUSTOMER)
+
+
+@dataclass(frozen=True)
 class DemoOrder:
     """A demo order, placed through the real checkout, oldest first."""
 
     email: str
     items: tuple[tuple[str, int], ...]  # (product title, quantity)
-    # Cancelled by the customer straight after it is placed (its stock goes back).
-    cancelled: bool = False
+    # Status changes made straight after it is placed, in order. None: it stays Placed.
+    moves: tuple[DemoMove, ...] = ()
 
+    @property
+    def status(self) -> OrderStatus:
+        """Where the order ends up."""
+        return self.moves[-1].status if self.moves else OrderStatus.PLACED
+
+    @property
+    def cancelled(self) -> bool:
+        """Whether it ends Cancelled (and so gave its stock back)."""
+        return self.status == OrderStatus.CANCELLED
+
+
+STORE_CANCEL_REASON = "The bottles in stock were dented in delivery. Sorry! Please order again."
 
 # Only well-stocked products, so every demo stock status stays as listed above.
+# Grouped by customer: each customer's orders are placed together, in this order.
+# Between them: 2 Placed, 1 Preparing, 1 Ready for Pick Up, 1 cancelled by the
+# customer and 1 cancelled by the store.
 DEMO_ORDERS: list[DemoOrder] = [
     DemoOrder(
         "sam@buffshop.test",
         (("Technical Writing Handbook", 1), ("Buffs Logo T-Shirt – Medium", 2)),
     ),
-    DemoOrder("sam@buffshop.test", (("Maroon Water Bottle", 1),)),
+    DemoOrder(
+        "sam@buffshop.test",
+        (("Maroon Water Bottle", 1),),
+        moves=(by_staff(OrderStatus.PREPARING),),
+    ),
+    DemoOrder(
+        "sam@buffshop.test",
+        (("Intro to Business Analytics (3rd ed.)", 1), ("Buff Hoodie – Small", 1)),
+        moves=(by_staff(OrderStatus.PREPARING), by_staff(OrderStatus.READY)),
+    ),
     DemoOrder(
         "jordan@buffshop.test",
         (("Intro to Business Analytics (3rd ed.)", 1), ("Buff Hoodie – Small", 1)),
     ),
-    DemoOrder("jordan@buffshop.test", (("Buffs Logo T-Shirt – Medium", 1),), cancelled=True),
+    DemoOrder(
+        "jordan@buffshop.test",
+        (("Buffs Logo T-Shirt – Medium", 1),),
+        moves=(CUSTOMER_CANCEL,),
+    ),
+    DemoOrder(
+        "jordan@buffshop.test",
+        (("Maroon Water Bottle", 2),),
+        moves=(
+            by_staff(OrderStatus.PREPARING),
+            by_staff(OrderStatus.CANCELLED, STORE_CANCEL_REASON),
+        ),
+    ),
 ]
 
 
@@ -349,10 +402,8 @@ class SeedReport:
     stock_changes_recorded: int = 0
     # Lines put in Alex's cart by this run (0 if the cart already had lines).
     cart_lines_added: int = 0
-    # Order numbers of the demo orders placed by this run...
-    orders_placed: list[str] = field(default_factory=list)
-    # ...and of those the customer then cancelled.
-    orders_cancelled: list[str] = field(default_factory=list)
+    # The demo orders placed by this run: (order number, where it ended up in words).
+    orders_placed: list[tuple[str, str]] = field(default_factory=list)
 
 
 def _still_has_demo_password(user: User, account: DemoAccount) -> bool:
@@ -455,13 +506,12 @@ def _fill_demo_cart() -> int:
     return added
 
 
-def _place_demo_orders() -> tuple[list[str], list[str]]:
-    """Place the demo orders for customers who have none.
+def _place_demo_orders(staff: User) -> list[tuple[str, str]]:
+    """Place the demo orders for customers who have none, then make their status moves.
 
-    Returns the new order numbers, and those of the ones then cancelled.
+    Returns each new order's number and final status in words.
     """
-    placed: list[str] = []
-    cancelled: list[str] = []
+    placed: list[tuple[str, str]] = []
     for email in dict.fromkeys(order.email for order in DEMO_ORDERS):
         user = User.objects.filter(email=email, is_staff=False, is_superuser=False).first()
         if user is None or user.orders.exists():
@@ -478,15 +528,21 @@ def _place_demo_orders() -> tuple[list[str], list[str]]:
                         if product is not None:
                             cart.add(product, quantity)
                     order = place_order(user, submission_token=uuid.uuid4()).order
-                    if demo.cancelled:
-                        # The real customer cancel: history row and stock restored.
-                        change_status(order, OrderStatus.CANCELLED, actor=Actor.CUSTOMER, user=user)
+                    for move in demo.moves:
+                        # The real status change: a history row each, and a
+                        # cancel puts the stock back.
+                        change_status(
+                            order,
+                            move.status,
+                            actor=move.by,
+                            user=user if move.by == Actor.CUSTOMER else staff,
+                            reason=move.reason,
+                        )
             except (CheckoutRefused, EmptyCart):
                 continue  # stock changed during a demo: skip it, nothing changed
-            placed.append(order.order_number)
-            if demo.cancelled:
-                cancelled.append(order.order_number)
-    return placed, cancelled
+            shown = order.cancellation_display or order.get_status_display()
+            placed.append((order.order_number, shown))
+    return placed
 
 
 def seed_demo() -> SeedReport:
@@ -524,6 +580,6 @@ def seed_demo() -> SeedReport:
             if _attach_demo_photo(product, item):
                 report.images_attached += 1
 
-        report.orders_placed, report.orders_cancelled = _place_demo_orders()
+        report.orders_placed = _place_demo_orders(staff)
         report.cart_lines_added = _fill_demo_cart()
     return report
