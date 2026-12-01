@@ -12,7 +12,7 @@
         </a>
       </li>
       <li>
-        <a href="{% url 'dashboard:product_list' %}" class="dash-link"{% if request.resolver_match.view_name == 'dashboard:product_list' %} aria-current="page"{% endif %}>
+        <a href="{% url 'dashboard:product_list' %}" class="dash-link"{% if request.resolver_match.url_name|slice:":8" == "product_" %} aria-current="page"{% endif %}>
           {% include "icons/boxes-stacked.svg" %}
           Products
         </a>

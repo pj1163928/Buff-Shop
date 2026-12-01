@@ -75,6 +75,10 @@
   input[type="checkbox"] {
     @apply h-5 w-5 accent-maroon-900;
   }
+  /* The "Choose file" button is the input's own part, styled to match. */
+  input[type="file"] {
+    @apply block w-full rounded border border-muted bg-white text-base text-charcoal file:mr-4 file:min-h-11 file:cursor-pointer file:border-0 file:border-r file:border-muted file:bg-mist file:px-4 file:py-2 file:font-bold file:text-charcoal hover:file:bg-maroon-50;
+  }
 }
 
 /* Shared classes. Tailwind v4 needs @utility (not @layer components) for a

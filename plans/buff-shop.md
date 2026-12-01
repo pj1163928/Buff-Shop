@@ -465,12 +465,12 @@ Staff add and edit products: title, category, description, price, optional image
 
 ### Acceptance criteria
 
-- [ ] A renamed non-image file, and a file over 5 MB, are rejected with clear messages.
-- [ ] The stored image is at most about 800 px wide, has a random name, and the original isn't kept.
-- [ ] Alt text defaults to the title when left blank.
-- [ ] The edit form can't change stock. Initial stock creates a receive movement.
-- [ ] Marking a product inactive removes it from the catalog, search and carts. Past orders are unaffected.
-- [ ] New dashboard routes pass the persistent access test.
+- [x] A renamed non-image file, and a file over 5 MB, are rejected with clear messages.
+- [x] The stored image is at most about 800 px wide, has a random name, and the original isn't kept.
+- [x] Alt text defaults to the title when left blank.
+- [x] The edit form can't change stock. Initial stock creates a receive movement.
+- [x] Marking a product inactive removes it from the catalog, search and carts. Past orders are unaffected.
+- [x] New dashboard routes pass the persistent access test.
 
 ### TDD
 

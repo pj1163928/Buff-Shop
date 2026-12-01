@@ -4,6 +4,8 @@ import uuid
 
 from django import forms
 
+from catalog.forms import ProductImageField
+from catalog.models import Product
 from orders.models import OrderStatus
 from orders.services import MAX_STATUS_REASON_LENGTH
 from stock.models import MovementKind
@@ -153,4 +155,164 @@ class PickupCodeForm(forms.Form):
                 "class": "font-mono uppercase tracking-widest",
             }
         ),
+    )
+
+
+# --- Products ------------------------------------------------------------------------
+
+MAX_LOW_STOCK_THRESHOLD = 10_000
+
+
+class ProductForm(forms.ModelForm):
+    """Edit a product. Stock is not a field: it changes only through recorded actions.
+
+    The photo is optional. A new upload is checked and resized while the form
+    is validated (``ProductImageField``); ``remove_image`` removes the current
+    photo. An invalid upload leaves the saved photo as it was.
+
+    Blank alt text becomes the title (``Product.save()``). On an edit, alt text
+    still equal to the old title follows a new title, so it never describes the
+    photo with a stale name.
+    """
+
+    remove_image = forms.BooleanField(
+        label="Remove the current photo",
+        required=False,
+        help_text="Customers will see the placeholder picture instead.",
+    )
+    low_stock_threshold = forms.IntegerField(
+        label="Low-stock threshold",
+        min_value=0,
+        max_value=MAX_LOW_STOCK_THRESHOLD,
+        help_text="Show “Low Stock” at or below this many units, e.g. 5.",
+        error_messages={
+            "required": "Enter a low-stock threshold (0 or more).",
+            "min_value": "Enter a threshold of 0 or more.",
+            "max_value": f"Enter a threshold of at most {MAX_LOW_STOCK_THRESHOLD:,}.",
+        },
+    )
+
+    class Meta:
+        model = Product
+        fields = [
+            "title",
+            "category",
+            "description",
+            "price",
+            "image",
+            "alt_text",
+            "low_stock_threshold",
+            "is_active",
+        ]
+        field_classes = {"image": ProductImageField}
+        labels = {
+            "price": "Price ($)",
+            "image": "Photo",
+            "alt_text": "Photo description (alt text)",
+            "is_active": "Active: customers can see and order it",
+        }
+        help_texts = {
+            "title": "Put sizes in the name, e.g. “Buff Hoodie – Medium”.",
+            "price": "In dollars, e.g. 24.99.",
+            "image": (
+                "Optional. A JPEG, PNG or WebP photo up to 5 MB. It is resized to 800 pixels wide."
+            ),
+            "alt_text": (
+                "Describes the photo for people who can't see it. Leave blank to use the title."
+            ),
+            "is_active": (
+                "Untick to stop selling it: it leaves the catalog, search and "
+                "carts. Past orders are unchanged. Products are never deleted."
+            ),
+        }
+        error_messages = {
+            "title": {"required": "Enter a title."},
+            "category": {"required": "Choose a category."},
+            "price": {
+                "required": "Enter a price.",
+                "invalid": "Enter a price in dollars, e.g. 24.99.",
+                "min_value": "Enter a price of 0.00 or more.",
+                "max_digits": "Enter a price below $1,000,000.",
+                "max_whole_digits": "Enter a price below $1,000,000.",
+                "max_decimal_places": "Enter a price with at most 2 decimal places (cents).",
+            },
+        }
+        widgets = {
+            "description": forms.Textarea(attrs={"rows": 4}),
+            "price": forms.NumberInput(attrs={"step": "0.01", "min": "0", "inputmode": "decimal"}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["category"].empty_label = "Choose a category"
+        # What is saved now, before this form changes the instance: the page
+        # shows the saved photo even when the form comes back with errors.
+        self.saved_title = self.instance.title
+        self.saved_alt_text = self.instance.alt_text
+        self.saved_image = self.instance.image.name or ""
+        if not self.saved_image:
+            del self.fields["remove_image"]
+
+    @property
+    def saved_image_url(self) -> str:
+        """The URL of the photo saved now, or "" if there is none."""
+        if not self.saved_image:
+            return ""
+        return Product._meta.get_field("image").storage.url(self.saved_image)
+
+    @property
+    def photo_needs_choosing_again(self) -> bool:
+        """A valid photo was chosen, but other errors mean it wasn't saved.
+
+        Browsers don't keep a chosen file when a page comes back, so the page
+        asks for it again.
+        """
+        return (
+            self.is_bound
+            and bool(self.errors)
+            and bool(self.files.get(self.add_prefix("image")))
+            and "image" not in self.errors
+        )
+
+    def clean(self):
+        cleaned = super().clean()
+        if cleaned.get("remove_image"):
+            if self.files.get(self.add_prefix("image")):
+                self.add_error(
+                    "remove_image",
+                    "Choose a new photo or remove the current one, not both.",
+                )
+            else:
+                cleaned["image"] = ""
+
+        title = cleaned.get("title")
+        alt_text = (cleaned.get("alt_text") or "").strip()
+        if (
+            self.instance.pk
+            and title
+            and title != self.saved_title
+            and alt_text == self.saved_title
+        ):
+            cleaned["alt_text"] = ""  # becomes the new title on save
+        return cleaned
+
+
+class ProductCreateForm(ProductForm):
+    """Add a product: the edit fields, plus the stock on hand to start with."""
+
+    opening_stock = forms.IntegerField(
+        label="Opening stock",
+        min_value=0,
+        max_value=MAX_STOCK_CHANGE,
+        initial=0,
+        help_text=(
+            "Units on hand now. Recorded in the stock history as received, "
+            "with the note “Opening stock”. Later changes use Receive Stock "
+            "or Stock Adjustment."
+        ),
+        error_messages={
+            "required": "Enter the opening stock (0 if you have none yet).",
+            "min_value": "Enter 0 or more.",
+            "max_value": f"Enter at most {MAX_STOCK_CHANGE:,}.",
+        },
     )

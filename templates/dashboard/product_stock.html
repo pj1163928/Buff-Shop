@@ -1,8 +1,9 @@
 {% extends "dashboard/base.html" %}
 {% block title %}Stock: {{ product.title }} · Dashboard{% endblock %}
 {% block dashboard_content %}
-<p class="mb-3">
+<p class="mb-3 flex flex-wrap gap-x-6 gap-y-2">
   <a href="{% url 'dashboard:product_list' %}" class="inline-flex min-h-6 items-center gap-1 font-bold">{% include "icons/chevron-left.svg" %} All products</a>
+  <a href="{% url 'dashboard:product_edit' product.pk %}" class="inline-flex min-h-6 items-center gap-1 font-bold">{% include "icons/pen.svg" %} Edit product<span class="sr-only">: {{ product.title }}</span></a>
 </p>
 
 <div class="mb-6 flex flex-wrap items-end justify-between gap-x-6 gap-y-3">

@@ -15,6 +15,18 @@ Read when touching stock, checkout, order status, cancellation, pickup codes, ac
 - Stock history is append-only (see [architecture.md](architecture.md#stock)). `seed_demo` creates demo stock through the helper too.
 - Stock is read-only on the product edit form.
 
+## Products
+- Staff add and edit products at `/dashboard/products/new/` and `…/<pk>/edit/`. **There is no delete**: unticking "Active" hides a product from the catalog, search and carts (all through `Product.objects.active()`); past orders keep their snapshot lines, and re-ticking brings it back.
+- **Opening stock** on the add page goes through `change_stock()` as one receive movement ("Opening stock") inside `create_product()`'s transaction: if the movement fails, the product isn't created. 0 records no movement. `create_product()` refuses a product whose stock isn't 0.
+- **The edit form never writes stock.** `update_product()` saves only `EDITABLE_FIELDS`, so a checkout or adjustment made while the form was open isn't undone (a plain `save()` would write the stock it loaded). `/admin/` saves go through the same functions.
+- Alt text: blank becomes the title (`Product.save()`). On an edit, alt text still equal to the old title follows a renamed title; written alt text is kept.
+
+### Product images
+- Checked from the file's contents, never its name or browser type: Pillow may open it only with its JPEG, PNG or WebP readers. Refused, with the message at the field: over 5 MB; any other format (GIF, BMP, a renamed text file…); over 40 megapixels, or anything Pillow flags as a decompression bomb (warning or error); damaged or cut short (some only show when fully decoded).
+- **One copy is stored**: at most 800 px wide, re-compressed in its own format, the right way up, metadata (incl. GPS location) removed, under a random `products/<uuid>.<ext>` name. The original is never written to storage.
+- **Files and transactions:** the photo is processed while the form is validated and stored **before** the transaction (SQLite's write lock isn't held for file work). If the database save fails, the new file is deleted and the old one kept. A replaced or removed photo is deleted only **after commit** (`on_commit`, so never if an outer transaction rolls back), and only if no other product uses it. A failed delete is logged (`catalog.services`, warning) and never shown to staff: the orphaned file is harmless.
+- An edit with an invalid new photo (or any other error) changes nothing: the saved photo stays and is still shown.
+
 ## Cart
 - Logged-in users only; no guest cart. Stored in the DB per user, so it follows them across devices.
 - **The cart never changes stock** (no reservation, no `StockMovement`). Only checkout deducts, through `change_stock()`.

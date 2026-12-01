@@ -27,6 +27,129 @@ Each entry has this shape:
     - **Outcome:** what was built and what was kept
     - **Deviations:** recommendations overridden, follow-up questions asked
     - **Sideways:** failures, wrong turns, and how they were caught
+## 2026-12-01 — Buff Shop: Phase 13/18, Staff product add and edit
+
+### Prompts
+
+1. The `/implement` skill, given `buff-shop phase 13`.
+2. "Looks good just make these changes:" followed by a pasted list of required
+   changes:
+   1. image replacement must be transaction-safe (process before the
+      transaction, delete the old image only after a successful commit, clean
+      up new files if the database work fails, allow for a failed delete
+      after commit);
+   2. stronger image validation (only JPEG, PNG and WebP, the decoded format
+      rather than the extension or MIME type, decompression-bomb warnings and
+      errors, tests of the 40-megapixel boundary and malformed uploads, the
+      existing image kept when a replacement is invalid);
+   3. atomic, auditable opening stock (`create_product()` in
+      `transaction.atomic()`, only through `change_stock()`, rolled back if
+      the movement fails, tests that 0 makes no movement and a positive
+      amount exactly one).
+3. "Looks good make it pass and move to next red phase" (cycle 1's test
+   approved).
+4. "make it pass and finish the phase" (cycle 2's test approved).
+
+### Summary
+
+- **Outcome:** staff add products at `/dashboard/products/new/` and edit them
+  at `/dashboard/products/<pk>/edit/`: title, category, description, price,
+  an optional photo, alt text, low-stock threshold and the Active checkbox.
+  Adding takes an "Opening stock" that is recorded through `change_stock()`
+  as one receive movement. Editing shows stock as text with a "Manage stock"
+  link and never writes it. Photos are checked from their contents, resized
+  to at most 800 px wide, re-compressed, stripped of metadata and stored once
+  under a random name. There is no delete; unticking Active hides a product
+  from the catalog, search and carts, and past orders are unchanged. 987 tests
+  pass (890 before; 97 new), 99% coverage. `ruff check` and
+  `ruff format --check` are clean. All 6 acceptance criteria are ticked. Not
+  committed when this entry was written.
+- **Changes:**
+  - `catalog/images.py`: Pillow opens uploads with only its JPEG, PNG and
+    WebP readers (MPO camera JPEGs count as JPEG); new 40-megapixel limit;
+    decompression-bomb warning and error refused; recognised but broken files
+    refused as damaged; new `prepare_product_image()` (full decode, EXIF
+    rotation, ≤ 800 px wide, re-compressed in its own format, metadata
+    dropped, colour profile kept); `inspect_image()`, `ImageInfo`.
+  - `catalog/forms.py`: `ProductImageField`, which validates and then returns
+    the prepared copy, so the work happens before any transaction.
+  - `catalog/services.py` (new): `create_product()` (atomic, stock must start
+    at 0, opening stock through `change_stock()`) and `update_product()`
+    (`EDITABLE_FIELDS` only, never stock). Both store a new photo before the
+    transaction and delete it if the database work fails; a replaced or
+    removed photo is deleted after commit, and a failed delete is logged.
+  - `catalog/admin.py`: uses `ProductImageField`, and saves through
+    `create_product()` / `update_product()`.
+  - `dashboard/forms.py`: `ProductForm` (labels, help, error wording,
+    threshold 0–10,000, `remove_image`, alt text following a renamed title,
+    the saved values for the page) and `ProductCreateForm` (`opening_stock`).
+  - `dashboard/views.py`, `dashboard/urls.py`: `ProductCreateView` and
+    `ProductUpdateView` (GET/POST only); `dashboard/tests/routes.py`
+    registers both routes.
+  - Templates: new `dashboard/product_form.html` (four fieldsets, submit
+    once); "Add product" and "Edit" on `product_list.html`; "Edit product" on
+    `product_stock.html`; the Products menu item current on every product
+    page (`base.html`); `home.html` wording; new icons `plus.svg`, `pen.svg`
+    (Font Awesome Free 6.7.2).
+  - `tailwind/source.css`: styles for the file input; `static/css/site.css`
+    rebuilt.
+  - Tests: `dashboard/tests/test_product_rules.py` (TDD),
+    `dashboard/tests/test_products.py`, `catalog/tests/test_services.py`
+    (new); `catalog/tests/test_images.py` extended.
+  - Docs: `architecture.md` (URLs, images, the field, the services, admin,
+    the forms), `business-rules.md` (new Products and Product images
+    sections), `frontend.md`, `testing.md`; `CLAUDE.md` current state; the
+    plan's ticks.
+- **TDD:** two behaviours, as the plan recommends.
+  1. `test_image_upload_validation`: a renamed text file, a GIF and a real
+     6 MB PNG are refused at the image field with a clear message, with no
+     product and no file stored; a small PNG is accepted. RED: Django's
+     default image field answered the text file with its vaguer "Upload a
+     valid image…" message. GREEN: `ProductImageField`.
+  2. `test_edit_form_cannot_change_stock`: posting `stock=999` is ignored and
+     the other fields are saved, while a −3 adjustment that lands mid-request
+     is kept (17, not the 20 the request had loaded). RED: `20 == 17`, because
+     a plain `form.save()` writes every column. GREEN: `update_product()` with
+     `update_fields`.
+- **Decisions:**
+  - Images are processed in the form field, before any transaction, and
+    keep their format (JPEG q82, PNG optimised, WebP q80); GPS and camera
+    metadata are removed; the limit is 40 megapixels.
+  - Opening stock is 0–10,000; 0 records nothing.
+  - On an edit, alt text that still equals the old title follows a new title.
+  - After saving, staff go back to the product list with a message saying
+    whether customers can see the product.
+  - The add button is disabled after one click; there is no server-side
+    guard against a duplicate product.
+  - The edit page reads the saved product again for its heading, badges and
+    stock, because a form with errors has already changed the in-memory one.
+  - `seed_demo` is unchanged: its products (with photos, in orders and carts,
+    plus the discontinued hoodie) already demonstrate the phase.
+- **Deviations:** the user approved the brief with a list of required
+  changes. Most were already planned; added because of it: deleting a stored
+  photo when `create_product()` or `update_product()` fails, logging a failed
+  delete after commit, the `DamagedImage` case, and tests for the
+  40-megapixel boundary, malformed files, invalid replacements and the
+  opening-stock rollback.
+- **Sideways:**
+  - The persistent access test failed straight away: `CreateView` and
+    `UpdateView` also accept PUT. Both views were limited to GET and POST.
+  - Cycle 1's first run also failed the GIF case, only because the page
+    escapes the apostrophe as `&#x27;`; the test now unescapes (a mechanical
+    fix, noted at the time).
+  - While building the services, `/admin/` turned out to have the same
+    stale-stock overwrite (a full-row save) since Phase 2, and it would also
+    leave replaced photos behind. It now saves through the same services.
+  - A cut-short PNG got the "isn't a JPEG, PNG or WebP" message; a
+    `DamagedImage` case now gives "damaged or incomplete".
+  - The rotation test expected 600 × 800, but a rotated 1600 × 1200 photo is
+    1200 × 1600 and is then scaled to 800 × 1067; the expectation was wrong,
+    not the code.
+  - The price error for too many whole digits used Django's wording until a
+    `max_whole_digits` message was added; the "choose the photo again" note
+    didn't render from a template expression and moved to a form property.
+  - `ruff` flagged one Yoda comparison in a test.
+
 ## 2026-12-01 — Buff Shop: Phase 12/18, Live search and category filter
 
 ### Prompts

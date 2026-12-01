@@ -15,6 +15,8 @@ app_name = "dashboard"
 urlpatterns = [
     path("", views.DashboardHomeView.as_view(), name="home"),
     path("products/", views.ProductListView.as_view(), name="product_list"),
+    path("products/new/", views.ProductCreateView.as_view(), name="product_create"),
+    path("products/<int:pk>/edit/", views.ProductUpdateView.as_view(), name="product_edit"),
     path("products/<int:pk>/stock/", views.ProductStockView.as_view(), name="product_stock"),
     path("orders/", views.OrderListView.as_view(), name="order_list"),
     path(

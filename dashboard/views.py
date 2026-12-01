@@ -9,9 +9,10 @@ from django.utils.decorators import method_decorator
 from django.views import View
 from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
-from django.views.generic import DetailView, ListView, TemplateView
+from django.views.generic import CreateView, DetailView, ListView, TemplateView, UpdateView
 
 from catalog.models import Product
+from catalog.services import create_product, update_product
 from orders.models import Order, OrderStatus
 from orders.services import (
     HandoverRefused,
@@ -30,6 +31,8 @@ from .forms import (
     STOCK_FORMS,
     OrderActionForm,
     PickupCodeForm,
+    ProductCreateForm,
+    ProductForm,
     ReceiveStockForm,
     StaffCancelForm,
     StockAdjustmentForm,
@@ -59,6 +62,60 @@ class ProductListView(StaffRequiredMixin, ListView):
     def get_queryset(self):
         # Staff see every product, so this deliberately does not use active().
         return Product.objects.select_related("category").order_by("title", "pk")
+
+
+def visibility(product: Product) -> str:
+    """Whether customers can see ``product``, for the message after saving it."""
+    if product.is_active:
+        return "Customers can see it in the catalog."
+    return "It is inactive, so customers can't see or order it."
+
+
+class ProductCreateView(StaffRequiredMixin, CreateView):
+    """Add a product. Its opening stock is recorded through the stock helper
+    (``create_product()``), never written to the stock field.
+    """
+
+    form_class = ProductCreateForm
+    template_name = "dashboard/product_form.html"
+    # CreateView also accepts PUT; this page is a plain HTML form.
+    http_method_names = ["get", "post", "head", "options"]
+
+    def form_valid(self, form):
+        product = create_product(
+            form.save(commit=False),
+            opening_stock=form.cleaned_data["opening_stock"],
+            user=self.request.user,
+        )
+        messages.success(self.request, f"Added “{product.title}”. {visibility(product)}")
+        return redirect("dashboard:product_list")
+
+
+class ProductUpdateView(StaffRequiredMixin, UpdateView):
+    """Edit a product. Stock is shown, never edited, here: ``update_product()``
+    saves the form's fields only, so it can't undo a stock change made meanwhile.
+    """
+
+    form_class = ProductForm
+    template_name = "dashboard/product_form.html"
+    context_object_name = "product"
+    http_method_names = ["get", "post", "head", "options"]
+
+    def get_queryset(self):
+        # Staff see every product, active or not.
+        return Product.objects.select_related("category")
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        # A form with errors has already copied its values onto self.object, so
+        # the heading, badges and stock come from the saved row instead.
+        context["saved_product"] = self.get_queryset().get(pk=self.object.pk)
+        return context
+
+    def form_valid(self, form):
+        product = update_product(form.save(commit=False))
+        messages.success(self.request, f"Saved “{product.title}”. {visibility(product)}")
+        return redirect("dashboard:product_list")
 
 
 class ProductStockView(StaffRequiredMixin, TemplateView):

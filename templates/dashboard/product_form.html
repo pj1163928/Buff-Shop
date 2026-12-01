@@ -1,0 +1,100 @@
+{% extends "dashboard/base.html" %}
+{% comment %}
+Add product (dashboard:product_create) and Edit product (dashboard:product_edit).
+`product` is set only when editing. Stock is never a field here: on the add
+page there is "Opening stock" (recorded as received); on the edit page it is
+shown as text with a link to the stock page.
+{% endcomment %}
+{% block title %}{% if product %}Edit: {{ saved_product.title }}{% else %}Add product{% endif %} · Dashboard{% endblock %}
+{% block dashboard_content %}
+<p class="mb-3">
+  <a href="{% url 'dashboard:product_list' %}" class="inline-flex min-h-6 items-center gap-1 font-bold">{% include "icons/chevron-left.svg" %} All products</a>
+</p>
+
+<div class="mb-6">
+  <h1 class="text-3xl uppercase sm:text-4xl">{% if product %}Edit: {{ saved_product.title }}{% else %}Add product{% endif %}</h1>
+  {% if product %}
+    <div class="mt-2">{% include "dashboard/_product_badges.html" with product=saved_product %}</div>
+  {% else %}
+    <p class="mt-2 max-w-2xl">Fields marked “required” must be filled in. Products can't be deleted later, only marked inactive.</p>
+  {% endif %}
+</div>
+
+<form method="post" enctype="multipart/form-data" novalidate class="max-w-3xl" data-submit-once>
+  {% csrf_token %}
+  {% include "includes/form_errors.html" %}
+
+  <fieldset class="card mb-6">
+    <legend class="float-left mb-4 w-full font-display text-xl uppercase">Details</legend>
+    {% include "includes/field.html" with field=form.title %}
+    {% include "includes/field.html" with field=form.category %}
+    {% include "includes/field.html" with field=form.description %}
+    {% include "includes/field.html" with field=form.price %}
+  </fieldset>
+
+  <fieldset class="card mb-6">
+    <legend class="float-left mb-4 w-full font-display text-xl uppercase">Photo</legend>
+    {% if form.saved_image_url %}
+      <figure class="mb-5" id="current-photo">
+        <img src="{{ form.saved_image_url }}" alt="{{ form.saved_alt_text }}" class="max-h-48 w-auto rounded border border-line" width="256">
+        <figcaption class="help-text">Current photo</figcaption>
+      </figure>
+      {% include "includes/field.html" with field=form.remove_image %}
+    {% endif %}
+    {% include "includes/field.html" with field=form.image %}
+    {% if form.photo_needs_choosing_again %}
+      <p class="help-text mb-5" id="choose-photo-again">If you chose a new photo, choose it again: browsers forget a chosen file when the page shows errors.</p>
+    {% endif %}
+    {% include "includes/field.html" with field=form.alt_text %}
+  </fieldset>
+
+  <fieldset class="card mb-6">
+    <legend class="float-left mb-4 w-full font-display text-xl uppercase">Stock</legend>
+    {% if product %}
+      <div class="mb-5" id="stock-read-only">
+        <p class="text-lg">In stock now: <strong class="text-2xl">{{ saved_product.stock }}</strong></p>
+        <p class="help-text">Stock can't be edited here, so every change is recorded in the stock history. Use <a href="{% url 'dashboard:product_stock' product.pk %}" class="font-bold">Manage stock</a> to receive or adjust it.</p>
+      </div>
+    {% else %}
+      {% include "includes/field.html" with field=form.opening_stock %}
+    {% endif %}
+    {% include "includes/field.html" with field=form.low_stock_threshold %}
+  </fieldset>
+
+  <fieldset class="card mb-6">
+    <legend class="float-left mb-4 w-full font-display text-xl uppercase">Visibility</legend>
+    {% include "includes/field.html" with field=form.is_active %}
+  </fieldset>
+
+  <div class="flex flex-wrap items-center gap-4">
+    <button type="submit" class="btn-primary" data-busy-label="Saving…">{% if product %}Save changes{% else %}Add product{% endif %}</button>
+    <a href="{% url 'dashboard:product_list' %}" class="btn-outline">Cancel</a>
+  </div>
+</form>
+<script>
+  // One click saves once: the button is disabled after the first click. If the
+  // page comes back from the browser's back/forward cache, it works again.
+  document.addEventListener("submit", (event) => {
+    const form = event.target;
+    if (!form.matches("[data-submit-once]")) return;
+    if (form.dataset.submitted) {
+      event.preventDefault();
+      return;
+    }
+    form.dataset.submitted = "true";
+    const button = form.querySelector("button[type=submit]");
+    button.dataset.label = button.textContent;
+    button.textContent = button.dataset.busyLabel;
+    button.disabled = true;
+  });
+  window.addEventListener("pageshow", (event) => {
+    if (!event.persisted) return;
+    for (const form of document.querySelectorAll("form[data-submit-once]")) {
+      delete form.dataset.submitted;
+      const button = form.querySelector("button[type=submit]");
+      if (button.dataset.label) button.textContent = button.dataset.label;
+      button.disabled = false;
+    }
+  });
+</script>
+{% endblock %}
