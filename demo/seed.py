@@ -34,12 +34,15 @@ Safe to run repeatedly. What a second run does:
   checkout (``place_order()``), so they deduct stock with checkout history
   and get real order numbers and pickup codes. Some then move on through the
   real ``change_status()`` (each move writes its status history): the demo
-  staff account moves orders to Preparing and Ready for Pick Up and cancels
-  one with a reason, and Jordan cancels one as the customer. Every cancel
-  puts its stock back. A customer gets their demo orders only if they have
-  no orders at all and an empty cart (so a rerun adds none, and nothing left
-  in a cart during a demo is ordered by mistake). An order the stock can no
-  longer fill is skipped, changing nothing. Pickup codes are never printed.
+  staff account moves orders to Preparing and Ready for Pick Up, undoes a
+  step on two of them, and cancels one with a reason, and Jordan cancels one
+  as the customer. Every cancel puts its stock back. Every move into Ready
+  sends the customer's Ready email once the seed is saved (in development it
+  prints to the console, above the seed's own output). A customer gets their
+  demo orders only if they have no orders at all and an empty cart (so a
+  rerun adds none, and nothing left in a cart during a demo is ordered by
+  mistake). An order the stock can no longer fill is skipped, changing
+  nothing. Pickup codes are never printed.
 * Nothing else in the database is touched.
 """
 
@@ -326,6 +329,7 @@ class DemoOrder:
     email: str
     items: tuple[tuple[str, int], ...]  # (product title, quantity)
     # Status changes made straight after it is placed, in order. None: it stays Placed.
+    # It ends in the status of the last move.
     moves: tuple[DemoMove, ...] = ()
 
     @property
@@ -344,7 +348,9 @@ STORE_CANCEL_REASON = "The bottles in stock were dented in delivery. Sorry! Plea
 # Only well-stocked products, so every demo stock status stays as listed above.
 # Grouped by customer: each customer's orders are placed together, in this order.
 # Between them: 2 Placed, 1 Preparing, 1 Ready for Pick Up, 1 cancelled by the
-# customer and 1 cancelled by the store.
+# customer and 1 cancelled by the store. Several have realistic multi-step
+# histories, including staff undoing a step. Every move into Ready emails the
+# customer (printed to the console in development), as it would for real.
 DEMO_ORDERS: list[DemoOrder] = [
     DemoOrder(
         "sam@buffshop.test",
@@ -353,7 +359,13 @@ DEMO_ORDERS: list[DemoOrder] = [
     DemoOrder(
         "sam@buffshop.test",
         (("Maroon Water Bottle", 1),),
-        moves=(by_staff(OrderStatus.PREPARING),),
+        # Marked ready too soon, then undone: Sam gets a Ready email, then it's back
+        # to Preparing (the email is simply sent again when it's really ready).
+        moves=(
+            by_staff(OrderStatus.PREPARING),
+            by_staff(OrderStatus.READY),
+            by_staff(OrderStatus.PREPARING),
+        ),
     ),
     DemoOrder(
         "sam@buffshop.test",
@@ -363,6 +375,8 @@ DEMO_ORDERS: list[DemoOrder] = [
     DemoOrder(
         "jordan@buffshop.test",
         (("Intro to Business Analytics (3rd ed.)", 1), ("Buff Hoodie – Small", 1)),
+        # Started by mistake, then undone: back in Placed, so it counts in "Orders (N)".
+        moves=(by_staff(OrderStatus.PREPARING), by_staff(OrderStatus.PLACED)),
     ),
     DemoOrder(
         "jordan@buffshop.test",

@@ -75,3 +75,35 @@ def test_production_settings_refuse_to_start_without_secret_key():
     )
     assert result.returncode != 0
     assert "DJANGO_SECRET_KEY" in result.stderr
+
+
+def _prod_site_url(**env) -> str:
+    result = _run_manage(
+        "shell",
+        "-c",
+        "from django.conf import settings; print(settings.SITE_URL)",
+        env_overrides={
+            "DJANGO_SETTINGS_MODULE": "config.settings.prod",
+            "DJANGO_SECRET_KEY": "test-only-" + "k8Qz2xWv9Lm4Rt7Yp3Nc6Bh1Jd5Gf0Sa" * 2,
+            "DJANGO_ALLOWED_HOSTS": "shop.example.edu,.example.edu",
+            **env,
+        },
+    )
+    assert result.returncode == 0, result.stderr
+    return result.stdout.strip().splitlines()[-1]  # after the shell's own notices
+
+
+def test_email_links_use_localhost_in_development():
+    from config.settings import dev
+
+    assert dev.SITE_URL == "http://localhost:8000"
+
+
+def test_production_email_links_default_to_https_on_the_first_allowed_host():
+    assert _prod_site_url() == "https://shop.example.edu"
+
+
+def test_production_email_links_can_be_set_explicitly():
+    assert _prod_site_url(DJANGO_SITE_URL="https://buffshop.example.edu") == (
+        "https://buffshop.example.edu"
+    )

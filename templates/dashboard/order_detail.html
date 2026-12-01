@@ -90,4 +90,38 @@
     {% endif %}
   </section>
 </div>
+
+<section class="mt-8" aria-labelledby="history-heading">
+  <h2 id="history-heading" class="mb-1 flex items-center gap-2 text-2xl">{% include "icons/clock-rotate-left.svg" with class="h-5 w-5" %} Status history</h2>
+  <p class="mb-3 text-muted">Newest first · every change, with who made it and why.</p>
+  <div class="overflow-x-auto rounded border border-line bg-white shadow-sm" role="region" aria-labelledby="history-caption" tabindex="0">
+    <table class="w-full min-w-[40rem] text-left" id="status-history">
+      <caption id="history-caption" class="sr-only">Status history for order {{ order.order_number }}, newest first</caption>
+      <thead class="bg-mist font-display text-sm uppercase tracking-wider">
+        <tr>
+          <th scope="col" class="px-4 py-3">When</th>
+          <th scope="col" class="px-4 py-3">Change</th>
+          <th scope="col" class="px-4 py-3">By</th>
+          <th scope="col" class="px-4 py-3">Reason</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-line">
+        {% for change in history %}
+          <tr id="status-change-{{ change.pk }}">
+            <th scope="row" class="px-4 py-3 font-normal whitespace-nowrap"><time datetime="{{ change.changed_at|date:'c' }}">{{ change.changed_at|date:"M j, Y, g:i a" }}</time></th>
+            <td class="px-4 py-3">{{ change.get_old_status_display }} <span aria-hidden="true">→</span><span class="sr-only">to</span> <strong>{{ change.get_new_status_display }}</strong></td>
+            <td class="px-4 py-3">{{ change.changed_by.get_full_name }} <span class="text-muted">({% if change.changed_by_id == order.user_id %}customer{% else %}staff{% endif %})</span></td>
+            <td class="px-4 py-3">{% if change.reason %}{{ change.reason }}{% else %}<span aria-hidden="true">—</span><span class="sr-only">No reason given</span>{% endif %}</td>
+          </tr>
+        {% endfor %}
+        <tr id="status-placed">
+          <th scope="row" class="px-4 py-3 font-normal whitespace-nowrap"><time datetime="{{ order.placed_at|date:'c' }}">{{ order.placed_at|date:"M j, Y, g:i a" }}</time></th>
+          <td class="px-4 py-3"><strong>Placed</strong></td>
+          <td class="px-4 py-3">{{ order.user.get_full_name }} <span class="text-muted">(customer)</span></td>
+          <td class="px-4 py-3">Order placed at checkout</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</section>
 {% endblock %}

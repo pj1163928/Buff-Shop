@@ -452,6 +452,54 @@ def test_demo_orders_keep_every_demo_stock_status():
             assert product.stock_status == expected, item.title
 
 
+def test_demo_orders_have_realistic_multi_step_histories():
+    """Each history is an unbroken chain from Placed, and some orders have a staff undo."""
+    from orders.models import OrderStatus, OrderStatusChange
+
+    seed()
+
+    undone = 0
+    for order in demo_orders():
+        changes = list(OrderStatusChange.objects.filter(order=order).order_by("pk"))
+        current = OrderStatus.PLACED
+        for change in changes:
+            assert change.old_status == current, order.order_number
+            current = change.new_status
+        assert current == order.status
+        undone += any(c.new_status == OrderStatus.PLACED for c in changes) or any(
+            (c.old_status, c.new_status) == (OrderStatus.READY, OrderStatus.PREPARING)
+            for c in changes
+        )
+    assert undone == 2
+    assert max(len(demo.moves) for demo in DEMO_ORDERS) >= 3
+
+
+def test_seed_emails_each_move_into_ready_without_the_code(
+    mailoutbox, django_capture_on_commit_callbacks
+):
+    from orders.models import OrderStatusChange
+
+    with django_capture_on_commit_callbacks(execute=True):
+        output = seed()
+
+    into_ready = OrderStatusChange.objects.filter(new_status="ready").select_related("order")
+    assert len(mailoutbox) == into_ready.count() == 2  # one bounced back to Preparing
+    assert sorted(email.to[0] for email in mailoutbox) == sorted(
+        change.order.user.email for change in into_ready
+    )
+    for email, change in zip(mailoutbox, into_ready.order_by("pk"), strict=True):
+        order = change.order
+        assert order.order_number in email.subject
+        text = f"{email.subject}\n{email.body}".lower()
+        assert order.pickup_code.lower() not in text
+        assert order.pickup_code_display.lower() not in text
+    assert "Demo data is ready." in output
+
+    with django_capture_on_commit_callbacks(execute=True):
+        seed()
+    assert len(mailoutbox) == 2  # a rerun moves no orders, so it sends nothing
+
+
 def test_rerun_places_no_more_orders():
     seed()
     stock = dict(Product.objects.values_list("title", "stock"))

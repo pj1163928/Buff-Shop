@@ -3,7 +3,8 @@
 Required: DJANGO_SECRET_KEY, DJANGO_ALLOWED_HOSTS (comma-separated).
 Optional: DJANGO_CSRF_TRUSTED_ORIGINS, DJANGO_SQLITE_PATH, DJANGO_EMAIL_HOST,
 DJANGO_EMAIL_PORT, DJANGO_EMAIL_HOST_USER, DJANGO_EMAIL_HOST_PASSWORD,
-DJANGO_DEFAULT_FROM_EMAIL.
+DJANGO_DEFAULT_FROM_EMAIL, DJANGO_SITE_URL (for links in emails; defaults to
+https://<the first allowed host>).
 """
 
 import os
@@ -23,6 +24,10 @@ DEBUG = False
 SECRET_KEY = os.environ["DJANGO_SECRET_KEY"]
 ALLOWED_HOSTS = _env_list("DJANGO_ALLOWED_HOSTS")
 CSRF_TRUSTED_ORIGINS = _env_list("DJANGO_CSRF_TRUSTED_ORIGINS")
+# Links in emails (sent outside any request) start with this.
+SITE_URL = os.environ.get("DJANGO_SITE_URL") or (
+    f"https://{ALLOWED_HOSTS[0].lstrip('.')}" if ALLOWED_HOSTS else ""
+)
 
 if os.environ.get("DJANGO_SQLITE_PATH"):
     DATABASES["default"]["NAME"] = os.environ["DJANGO_SQLITE_PATH"]

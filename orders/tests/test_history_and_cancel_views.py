@@ -108,7 +108,8 @@ def test_history_shows_date_items_total_and_status_newest_first(client, customer
     assert "1 × Chemistry Lab Kit" in html
     assert "$89.98" in html and "$65.00" in html
     assert "Ready for Pick Up" in html and ">Placed<" in html
-    assert older.placed_at.strftime("%Y-%m-%d") in html  # the <time datetime> attribute
+    # The <time datetime> attribute, in the shop's local time (as the page shows it).
+    assert timezone.localtime(older.placed_at).strftime("%Y-%m-%d") in html
 
 
 def test_history_says_who_cancelled(client, customer):

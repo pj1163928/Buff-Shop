@@ -51,10 +51,12 @@ Read when touching stock, checkout, order status, cancellation, pickup codes, ac
   1. refuses `Actor.PICKUP` (Picked Up is reached only through pickup verification, Phase 10), any move the table doesn't allow, a customer acting on someone else's order, and a "staff" user who isn't active staff (`TransitionRefused`);
   2. one conditional UPDATE, `filter(pk=…, status=<the status the caller saw>).update(…)`, checked for exactly one row, else `StaleStatus` with the current status. So two people acting at once can't both succeed, and a cancel restores stock once;
   3. writes **exactly one** `OrderStatusChange`. If it fails, the UPDATE rolls back;
-  4. a move into Cancelled saves who cancelled (customer or store, plus the store's reason) in the same UPDATE, and returns every line's units through `change_stock(kind=CANCEL, order=order)`.
+  4. a move into Cancelled saves who cancelled (customer or store, plus the store's reason) in the same UPDATE, and returns every line's units through `change_stock(kind=CANCEL, order=order)`;
+  5. a move into Ready for Pick Up queues the customer's Ready email with `transaction.on_commit(..., robust=True)`: sent only once the change is saved, dropped if it rolls back (see [Email](#email)).
 - A customer cancel needs no reason: its history reason is always "Cancelled by customer". **A staff cancel needs a reason** (the customer sees "Cancelled by store: <reason>"): the dashboard form requires it, and `change_status()` refuses a blank one (`ValueError`) as the backstop.
 - **Staff actions (Phase 8) carry the status the page showed.** Advance and undo work out their target from it (`next_step()` / `previous_step()`), and `change_status()` moves from it only, so a double click or two staff acting at once can't skip a status: the second gets "Order … has changed since you opened it". No staff button ever offers Picked Up.
 - Staff order pages never show the pickup code: staff check the code the customer brings.
+- The staff order page shows the full status history, newest first: when, old → new, who (name plus "customer" or "staff") and reason, ending with "Placed" at checkout.
 - Customers see changes made by staff as "Buff Shop", never a staff name.
 
 ## Pickup code (FR-A2)
@@ -88,6 +90,7 @@ Read when touching stock, checkout, order status, cancellation, pickup codes, ac
 - Filter: This week / This month / All time.
 
 ## Email
-- Password reset, plus a "Ready for Pick Up" email that has the order number and never the code.
-- A failed send is logged and never blocks the status change.
+- Password reset (Phase 11), plus a "Ready for Pick Up" email that has the order number and never the code.
+- **Ready email (`orders/emails.py`):** sent by `change_status()` on **every** move into Ready, whoever makes it (a Ready → Preparing → Ready bounce simply sends it again). No other move sends anything. Plain text: greeting, order number, items, total to pay, and a link to the order page (`SITE_URL` + `orders:detail`) where the signed-in customer sees the code. The templates (`templates/orders/emails/ready_*.txt`) get only those values, **never the order**, so they can't reach the code. Keep body lines under 78 characters, or the console shows quoted-printable.
+- A failed send (any exception, building or sending) is caught in `send_ready_email()` and logged by `orders.emails` as "Couldn't send the Ready for Pick Up email for order BUF-…", with the traceback, never the code. The order stays Ready and staff see the normal success message.
 - Send after the commit (`transaction.on_commit()`), never inside a transaction: IMMEDIATE transactions hold SQLite's write lock.

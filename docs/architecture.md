@@ -52,7 +52,7 @@ Read when creating apps, models, settings or URLs, or deciding where code belong
 | `dashboard:product_list` | `/dashboard/products/`: every product incl. inactive, 25 per page, `?page=N`, with a "Manage stock" link per row |
 | `dashboard:product_stock` | `/dashboard/products/<pk>/stock/`: Receive Stock and Stock Adjustment forms (GET/POST) and the product's stock history, newest first, 25 per page |
 | `dashboard:order_list` | `/dashboard/orders/`: every order, newest first, 25 per page, `?status=<value>&page=N`. Filter links per status with counts ("All (N)", "Placed (N)", …); an unknown status shows all |
-| `dashboard:order_detail` | `/dashboard/orders/<order_number>/`: customer (name, email), items, total, status, and the actions open now. **Never shows the pickup code** |
+| `dashboard:order_detail` | `/dashboard/orders/<order_number>/`: customer (name, email), items, total, status, the actions open now, and the status history (newest first: when, change, who, reason; "Placed" last). **Never shows the pickup code** |
 | `dashboard:order_advance` / `dashboard:order_undo` (POST only) | `/dashboard/orders/<order_number>/advance/` and `…/undo/`: one step forward / back. The form's hidden `status` is the status the page showed; the move is made from it only. Back to `order_detail` with a message |
 | `dashboard:order_cancel` (POST only) | `/dashboard/orders/<order_number>/cancel/`: staff cancel with a required `reason` (≤ 200). A missing or long reason re-renders the order page (200) with the error; otherwise back to `order_detail` with a message |
 | admin | `/admin/`, superuser only |
@@ -92,7 +92,8 @@ Read when creating apps, models, settings or URLs, or deciding where code belong
 - `Order.cancellation_source` (`CancellationSource`: customer / store) and `cancellation_reason` (the store's reason). A DB `CheckConstraint` (`orders_order_cancellation_matches_status`): a Cancelled order always has a source; any other order has neither. `.cancellation_display` gives "Cancelled by customer" or "Cancelled by store: <reason>".
 - **`orders/transitions.py`**: `Actor` (customer / staff / pickup) and **`TRANSITIONS`**, the single table of allowed moves and who may make each. `is_allowed(old, new, actor)` is the only way to ask. `next_step(status, actor)` / `previous_step(status, actor)` give the advance and undo targets: the neighbour in `FLOW` (Placed → Preparing → Ready → Picked Up) if the table allows it, else None (so staff never get a step to Picked Up). Rules in [business-rules.md](business-rules.md#order-status).
 - `orders.OrderStatusChange`: order (PROTECT), old and new status, `changed_by` (PROTECT), `changed_at`, reason, `is_override` (Phase 17). Append-only like stock history (`ImmutableHistoryError` from `stock.models`); a DB constraint refuses old = new.
-- **`orders.services.change_status(order, new_status, *, actor, user, reason="")`** is the only way to change a status. Returns the `OrderStatusChange`; raises `TransitionRefused`, `StaleStatus` (a subclass, with `.current`) or `ValueError` (reason over 200 characters, or a staff cancel with no reason).
+- **`orders.services.change_status(order, new_status, *, actor, user, reason="")`** is the only way to change a status. Returns the `OrderStatusChange`; raises `TransitionRefused`, `StaleStatus` (a subclass, with `.current`) or `ValueError` (reason over 200 characters, or a staff cancel with no reason). A move into Ready queues the Ready email after commit.
+- `orders/emails.py`: `ready_email(order)` builds the "Ready for Pick Up" `EmailMessage` (not sent); `send_ready_email(order)` sends it, returns whether it went, and logs any failure (logger `orders.emails`) without raising. Templates: `templates/orders/emails/ready_subject.txt`, `ready_body.txt`. Rules in [business-rules.md](business-rules.md#email).
 - No admin pages for orders yet.
 
 ## Dashboard
@@ -101,7 +102,7 @@ Read when creating apps, models, settings or URLs, or deciding where code belong
 - **Every new dashboard route must be registered** in `dashboard/tests/routes.py` (name, methods, sample kwargs, `superuser_only`), or the access test fails. See [testing.md](testing.md).
 - Staff product queries do **not** use `active()`: staff see every product.
 - "Orders (N)" in the dashboard menu: `dashboard.context_processors.placed_order_count` gives a lazy `placed_order_count` (one query, only if rendered, active staff only). `DashboardHomeView` passes its own plain number, which wins.
-- Staff order actions (`dashboard/views.py`): `OrderActionView` (POST only) is the base of `OrderAdvanceView`, `OrderUndoView` and `OrderCancelView`. It reads the status the page showed from the form (`OrderActionForm`, a hidden `status`), works out the target from that, sets `order.status` to it and calls `change_status(actor=STAFF)`, so a stale click gets `StaleStatus` ("has changed since you opened it"), never a skipped step. `StaffCancelForm` adds the required `reason`. `staff_order_context()` builds the order page's context for the detail view and a refused cancel.
+- Staff order actions (`dashboard/views.py`): `OrderActionView` (POST only) is the base of `OrderAdvanceView`, `OrderUndoView` and `OrderCancelView`. It reads the status the page showed from the form (`OrderActionForm`, a hidden `status`), works out the target from that, sets `order.status` to it and calls `change_status(actor=STAFF)`, so a stale click gets `StaleStatus` ("has changed since you opened it"), never a skipped step. `StaffCancelForm` adds the required `reason`. `staff_order_context()` builds the order page's context (including `history`, newest first) for the detail view and a refused cancel.
 
 ## Accounts
 - `accounts.User` (`AbstractUser` with `username = None`). `USERNAME_FIELD = "email"`, first and last name required.
@@ -116,7 +117,9 @@ Read when creating apps, models, settings or URLs, or deciding where code belong
   - never make network calls or send email inside one; use `transaction.on_commit()`
   - never turn on `ATOMIC_REQUESTS`
 - Dev: console email via `MAILERS` (Django 6.1 deprecates `EMAIL_BACKEND`), insecure dev key, localhost hosts.
-- Prod: secrets from env vars (`DJANGO_SECRET_KEY`, `DJANGO_ALLOWED_HOSTS`, …, listed in the `prod.py` docstring), SSL redirect, secure cookies, HSTS, SMTP via `MAILERS`. `manage.py check --deploy` passes, and a test enforces it.
+- `SITE_URL` (base: `http://localhost:8000`): the start of links in emails, which are sent outside any request. Prod reads `DJANGO_SITE_URL`, defaulting to `https://<first allowed host>`.
+- `LOGGING` (base): each project app's logger (`orders`, `stock`, …) prints INFO and above to the console with a timestamp. Never log a pickup code.
+- Prod: secrets from env vars (`DJANGO_SECRET_KEY`, `DJANGO_ALLOWED_HOSTS`, `DJANGO_SITE_URL`, …, listed in the `prod.py` docstring), SSL redirect, secure cookies, HSTS, SMTP via `MAILERS`. `manage.py check --deploy` passes, and a test enforces it.
 - Media: `MEDIA_ROOT = media/` (gitignored, uploads only, never mixed with committed `static/`). Dev serves it through `static()` in `config/urls.py`.
 - `ALLOW_DEMO_SEED`: `False` in base, `True` only in dev. `seed_demo` refuses without it (independent of `DEBUG`).
 - Demo runs on localhost only.

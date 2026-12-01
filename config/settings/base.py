@@ -126,3 +126,26 @@ MEDIA_ROOT = BASE_DIR / "media"
 # seed_demo refuses to run unless this is True. Only dev.py turns it on, so the
 # command can never touch a production database (independent of DEBUG).
 ALLOW_DEMO_SEED = False
+
+# --- Email links --------------------------------------------------------------
+# Emails are sent outside any request, so links in them are built from this.
+# prod.py reads it from DJANGO_SITE_URL.
+SITE_URL = "http://localhost:8000"
+
+# --- Logging ------------------------------------------------------------------
+# The project's own loggers (e.g. "orders.emails" when a Ready email can't be
+# sent) print to the console with a timestamp. Never log a pickup code.
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {
+        "timestamped": {"format": "{asctime} {levelname} {name}: {message}", "style": "{"},
+    },
+    "handlers": {
+        "console": {"class": "logging.StreamHandler", "formatter": "timestamped"},
+    },
+    "loggers": {
+        app: {"handlers": ["console"], "level": "INFO"}
+        for app in ("accounts", "catalog", "stock", "cart", "orders", "dashboard", "demo")
+    },
+}

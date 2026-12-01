@@ -1,16 +1,22 @@
-"""Staff order management beyond the two TDD rules: the list and its filter, the
-"Orders (N)" menu count, the order page, and advance / undo / cancel."""
+"""Staff order management beyond the TDD rules: the list and its filter, the
+"Orders (N)" menu count, the order page, advance / undo / cancel, the order's
+status history (Phase 9), and the Ready email sent from the advance button."""
 
 import re
+from smtplib import SMTPException
 
 import pytest
+from django.core.mail.backends.base import BaseEmailBackend
 from django.urls import reverse
+from django.utils import timezone
 
 from accounts.tests.factories import StaffFactory, UserFactory
 from catalog.tests.factories import ProductFactory
 from demo.seed import seed_demo
 from orders.models import OrderStatus, OrderStatusChange
+from orders.services import change_status
 from orders.tests.factories import OrderFactory, OrderLineFactory
+from orders.transitions import Actor
 from stock.models import MovementKind, StockMovement
 
 pytestmark = pytest.mark.django_db
@@ -420,6 +426,136 @@ def test_customer_sees_the_store_reason_in_their_order_list_and_page(client, sta
     client.force_login(customer)
     for url in (reverse("orders:list"), reverse("orders:detail", args=[order.order_number])):
         assert "Cancelled by store: Out of print" in client.get(url).content.decode()
+
+
+# --- Status history (Phase 9) -----------------------------------------------------------
+
+
+def history_rows(html: str) -> list[str]:
+    """The status history table's rows, top to bottom, as a screen reader reads them
+    (plain text, without the ``aria-hidden`` arrows and dashes)."""
+    table = re.search(r'<table[^>]*id="status-history".*?<tbody[^>]*>(.*?)</tbody>', html, re.S)
+    rows = re.findall(r"<tr[^>]*>(.*?)</tr>", table.group(1), re.S)
+    rows = [re.sub(r'<span aria-hidden="true">.*?</span>', " ", row) for row in rows]
+    return [" ".join(re.sub(r"<[^>]+>", " ", row).split()) for row in rows]
+
+
+def test_order_page_lists_every_status_change_newest_first(staff_client, staff):
+    customer = UserFactory(first_name="Sam", last_name="Chen")
+    order = OrderFactory(user=customer)
+    OrderLineFactory(order=order)
+    for name in ("advance", "advance", "undo", "advance"):
+        action(staff_client, name, order)
+        order.refresh_from_db()
+    action(staff_client, "cancel", order, reason="Damaged in the stockroom")
+
+    html = staff_client.get(detail_url(order)).content.decode()
+    rows = history_rows(html)
+    assert len(rows) == 6  # five changes, then "Placed"
+    changes = [
+        "Ready for Pick Up to Cancelled",
+        "Preparing to Ready for Pick Up",
+        "Ready for Pick Up to Preparing",
+        "Preparing to Ready for Pick Up",
+        "Placed to Preparing",
+    ]
+    for row, change in zip(rows, changes, strict=False):
+        assert change in row
+        assert "Casey Morgan (staff)" in row
+    assert "Damaged in the stockroom" in rows[0]
+    assert "No reason given" in rows[1]
+    assert "Placed" in rows[-1] and "Sam Chen (customer)" in rows[-1]
+    assert "Order placed at checkout" in rows[-1]
+
+
+def test_history_shows_the_time_of_each_change(staff_client):
+    order = OrderFactory()
+    action(staff_client, "advance", order)
+    change = OrderStatusChange.objects.get(order=order)
+    html = staff_client.get(detail_url(order)).content.decode()
+    row = re.search(rf'<tr id="status-change-{change.pk}">(.*?)</tr>', html, re.S).group(1)
+    local = timezone.localtime(change.changed_at)
+    assert f'<time datetime="{local.isoformat()}">' in row
+    assert local.strftime("%b %-d, %Y") in row
+
+
+def test_history_shows_a_customer_cancel_by_the_customer(staff_client):
+    customer = UserFactory(first_name="Jordan", last_name="Lee")
+    order = OrderFactory(user=customer)
+    change_status(order, S.CANCELLED, actor=Actor.CUSTOMER, user=customer)
+    rows = history_rows(staff_client.get(detail_url(order)).content.decode())
+    assert "Placed to Cancelled" in rows[0]
+    assert "Jordan Lee (customer)" in rows[0]
+    assert "Cancelled by customer" in rows[0]
+
+
+def test_a_new_order_shows_only_placed_in_its_history(staff_client):
+    order = OrderFactory()
+    rows = history_rows(staff_client.get(detail_url(order)).content.decode())
+    assert len(rows) == 1 and "Placed" in rows[0]
+
+
+def test_history_is_shown_with_a_refused_cancel_too(staff_client):
+    order = OrderFactory()
+    url = reverse("dashboard:order_cancel", args=[order.order_number])
+    html = staff_client.post(url, {"status": "placed", "reason": ""}).content.decode()
+    assert 'id="status-history"' in html
+
+
+def test_history_is_a_labelled_scrollable_table(staff_client):
+    html = staff_client.get(detail_url(OrderFactory())).content.decode()
+    assert re.search(r'role="region" aria-labelledby="history-caption" tabindex="0"', html)
+    assert "Status history for order" in html
+    for heading in ("When", "Change", "By", "Reason"):
+        assert f'<th scope="col" class="px-4 py-3">{heading}</th>' in html
+
+
+# --- The Ready email from the advance button (Phase 9) ---------------------------------
+
+
+def test_marking_an_order_ready_emails_the_customer(
+    staff_client, mailoutbox, django_capture_on_commit_callbacks
+):
+    customer = UserFactory(email="sam@example.edu")
+    order = OrderFactory(user=customer, status=S.PREPARING)
+    OrderLineFactory(order=order)
+    with django_capture_on_commit_callbacks(execute=True):
+        action(staff_client, "advance", order)
+    assert status_of(order) == S.READY
+    assert [email.to for email in mailoutbox] == [["sam@example.edu"]]
+    assert order.order_number in mailoutbox[0].subject
+
+
+@pytest.mark.parametrize(("start", "name"), [(S.PLACED, "advance"), (S.READY, "undo")])
+def test_other_buttons_send_no_email(
+    staff_client, mailoutbox, django_capture_on_commit_callbacks, start, name
+):
+    order = OrderFactory(status=start)
+    with django_capture_on_commit_callbacks(execute=True):
+        action(staff_client, name, order)
+        action(staff_client, "cancel", OrderFactory(status=S.READY), reason="Recalled")
+    assert mailoutbox == []
+
+
+class DownMailBackend(BaseEmailBackend):
+    def send_messages(self, email_messages):
+        raise SMTPException("Mail server unavailable")
+
+
+def test_a_mail_failure_shows_staff_no_error_page(
+    staff_client, settings, caplog, django_capture_on_commit_callbacks
+):
+    settings.MAILERS = {"default": {"BACKEND": f"{__name__}.DownMailBackend"}}
+    order = OrderFactory(status=S.PREPARING)
+    OrderLineFactory(order=order)
+    with django_capture_on_commit_callbacks(execute=True):
+        response = action(staff_client, "advance", order)
+    assert response.status_code == 200
+    assert response.redirect_chain == [(detail_url(order), 302)]
+    assert page_messages(response) == [f"Order {order} is now Ready for Pick Up."]
+    assert status_of(order) == S.READY
+    assert f"Couldn't send the Ready for Pick Up email for order {order}." in caplog.text
+    assert order.pickup_code not in caplog.text
 
 
 # --- With the demo data ----------------------------------------------------------------

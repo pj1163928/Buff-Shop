@@ -1,0 +1,1 @@
+{% autoescape off %}Your Buff Shop order {{ order_number }} is ready for pick up{% endautoescape %}

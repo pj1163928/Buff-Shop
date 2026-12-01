@@ -182,13 +182,17 @@ class OrderListView(StaffRequiredMixin, ListView):
 
 
 def staff_order_context(order: Order, cancel_form: StaffCancelForm | None = None) -> dict:
-    """What the staff order page needs: the order and the actions open to staff now."""
+    """What the staff order page needs: the order, the actions open to staff now,
+    and its full status history, newest first (who, when, old, new and reason).
+    """
     status = OrderStatus(order.status)
     can_cancel = is_allowed(status, OrderStatus.CANCELLED, Actor.STAFF)
     if cancel_form is None and can_cancel:
         cancel_form = StaffCancelForm(initial={"status": status})
     return {
         "order": order,
+        # OrderStatusChange's default ordering: newest first.
+        "history": order.status_changes.select_related("changed_by"),
         "next_status": next_step(status, Actor.STAFF),
         "previous_status": previous_step(status, Actor.STAFF),
         "can_cancel": can_cancel,
@@ -197,7 +201,7 @@ def staff_order_context(order: Order, cancel_form: StaffCancelForm | None = None
 
 
 class StaffOrderDetailView(StaffRequiredMixin, DetailView):
-    """One order for staff: customer, items, total, status, and advance/undo/cancel.
+    """One order for staff: customer, items, total, status, advance/undo/cancel and history.
 
     It never shows the pickup code: staff check the code the customer brings.
     """

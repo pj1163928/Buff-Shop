@@ -346,12 +346,12 @@ When an order enters Ready for Pick Up, the customer gets an email with the orde
 
 ### Acceptance criteria
 
-- [ ] The staff order page lists every status change, including cancellations, with actor, time and reason.
-- [ ] Entering Ready sends one email, visible in the console, containing the order number.
-- [ ] A test asserts that the email does not contain the pickup code in any form (with or without the hyphen).
-- [ ] A simulated email failure leaves the order in Ready, writes a log entry without the pickup code, and shows staff no error page.
-- [ ] Moves to any other status send no email.
-- [ ] `seed_demo` orders have realistic multi-step histories.
+- [x] The staff order page lists every status change, including cancellations, with actor, time and reason.
+- [x] Entering Ready sends one email, visible in the console, containing the order number.
+- [x] A test asserts that the email does not contain the pickup code in any form (with or without the hyphen).
+- [x] A simulated email failure leaves the order in Ready, writes a log entry without the pickup code, and shows staff no error page.
+- [x] Moves to any other status send no email.
+- [x] `seed_demo` orders have realistic multi-step histories.
 
 ### TDD
 

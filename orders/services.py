@@ -6,6 +6,7 @@
 
 import uuid
 from dataclasses import dataclass
+from functools import partial
 
 from django.db import transaction
 from django.utils import timezone
@@ -17,6 +18,7 @@ from stock.models import MovementKind
 from stock.services import InsufficientStock, change_stock
 
 from . import codes
+from .emails import send_ready_email
 from .models import (
     CancellationSource,
     Order,
@@ -220,6 +222,8 @@ def change_status(
     3. A move into Cancelled also records who cancelled it (customer or store)
        on the order and puts every line's units back through ``change_stock()``
        (one cancel movement per line, linked to the order).
+    4. A move into Ready for Pick Up emails the customer (``orders.emails``)
+       once the transaction is saved: the order number, never the pickup code.
 
     Args:
         order: the order to move. Its status, and its cancellation details on
@@ -298,6 +302,10 @@ def change_status(
                 change_stock(
                     line.product, line.quantity, kind=MovementKind.CANCEL, user=user, order=order
                 )
+        if new_status == OrderStatus.READY:
+            # Sent only once this transaction is saved, and dropped if it rolls
+            # back. robust: a failure there can never reach the caller.
+            transaction.on_commit(partial(send_ready_email, order), robust=True)
     for name, value in fields.items():
         setattr(order, name, value)
     return change

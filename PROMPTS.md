@@ -27,6 +27,89 @@ Each entry has this shape:
     - **Outcome:** what was built and what was kept
     - **Deviations:** recommendations overridden, follow-up questions asked
     - **Sideways:** failures, wrong turns, and how they were caught
+## 2026-11-30 — Buff Shop: Phase 9/18, Staff order history and Ready email
+
+### Prompts
+
+1. The `/implement` skill, given `buff-shop.md phase 9`.
+2. "Looks good move onto tests" (approved the brief, its decisions and the two
+   TDD behaviours).
+3. "Looks good make this one pass and move to next red test" (approved TDD
+   test 1 at RED).
+4. "Looks good move to development" (approved TDD test 2 at RED, then the rest
+   of the phase).
+
+### Summary
+
+- **Outcome:** the staff order page now shows the order's full status history,
+  newest first: when, old → new status, who (name plus "customer" or "staff")
+  and reason, ending with "Placed" at checkout. Every move into Ready for Pick
+  Up emails the customer a plain-text "ready for pick up" email with the order
+  number, items, total and a link to their order page, never the pickup code.
+  It is sent only after the change is saved, prints to the console in
+  development, and a failed send is logged without the code while the order
+  stays Ready. `seed_demo` histories now include staff undos, and a fresh seed
+  prints 2 Ready emails. 655 tests pass (600 before), at 99% coverage. `ruff
+  check` and `ruff format --check` are clean. Not committed when this entry was
+  written.
+- **Changes:**
+  - `orders/emails.py` (new): `ready_email()` builds the email from a short
+    list of safe values (never the order), `send_ready_email()` sends it,
+    catches any failure and logs it as "Couldn't send the Ready for Pick Up
+    email for order BUF-…".
+  - `templates/orders/emails/ready_subject.txt`, `ready_body.txt` (new):
+    plain text, autoescape off, lines under 78 characters.
+  - `orders/services.py`: `change_status()` queues the email with
+    `transaction.on_commit(..., robust=True)` on every move into Ready.
+  - `dashboard/views.py`, `templates/dashboard/order_detail.html`: `history`
+    in `staff_order_context()` and the "Status history" table (labelled,
+    scrollable region; arrows and dashes hidden from screen readers, with
+    "to" and "No reason given" read instead).
+  - `config/settings/base.py`: `SITE_URL` (links in emails) and `LOGGING`
+    (each project app's logger to the console). `prod.py`: `SITE_URL` from
+    `DJANGO_SITE_URL`, defaulting to `https://<first allowed host>`.
+  - `demo/seed.py`: Sam's water bottle goes Preparing → Ready → Preparing,
+    Jordan's first order Preparing → Placed; final statuses unchanged.
+  - Tests: `orders/tests/test_ready_email_rules.py` (TDD) and
+    `test_ready_email.py` (new); history and email tests in
+    `dashboard/tests/test_orders.py`; seed history and email tests in
+    `demo/tests/test_seed_demo.py`; `SITE_URL` tests in
+    `config/tests/test_settings.py`.
+  - `orders/tests/test_history_and_cancel_views.py`: one date check fixed (see
+    Sideways).
+  - Docs: `architecture.md`, `business-rules.md`, `testing.md`, `workflow.md`,
+    `CLAUDE.md` (current state), and the Phase 9 ticks in the plan.
+- **TDD:** (1) `test_ready_email_never_contains_pickup_code`: a move to Ready
+  sends one email to the customer with the order number, and no form of the
+  code (with or without the hyphen, any case). RED: no email was sent. (2)
+  `test_email_failure_does_not_block_ready`: with a mail backend that always
+  fails, the order ends Ready with one history row, the orders app logs one
+  error naming the order, and the log has no form of the code. RED: only
+  Django's generic on_commit warning was logged, so the test requires the log
+  entry to come from the orders app.
+- **Decisions:** the email is sent from `change_status()`, not the staff
+  button, so every route into Ready (including Phase 17's override) sends it.
+  The email links to the order page through a new `SITE_URL` setting. Staff's
+  success message doesn't mention the email, since it can't know if the send
+  worked. No "Override" label in the history yet (Phase 17), and no spreading
+  demo orders across dates (Phase 16).
+- **Deviations:** none; every recommendation was accepted as proposed.
+- **Sideways:**
+  - The first regression run failed
+    `test_history_shows_date_items_total_and_status_newest_first`. It compared
+    a UTC date with the page's Chicago date, so it failed every evening after
+    6 pm Chicago time. It failed the same way on the unchanged code (checked
+    with `git stash`), so it was an older bug, fixed by comparing local dates.
+  - Seeding a scratch database showed the console email as quoted-printable
+    (`=C3=97`, lines broken with `=`) because two sentences were over 78
+    characters. The template was re-wrapped, and a test now checks the console
+    shows readable 8-bit text.
+  - `tailwind build` minified `site.css` into one line (a 1,227-line diff).
+    Rebuilt with `--no-minify` to match the committed form; no CSS change was
+    needed after all.
+  - The new prod `SITE_URL` test first failed because `manage.py shell` prints
+    an "objects imported" notice before the value; it now reads the last line.
+
 ## 2026-11-30 — Buff Shop: Phase 8/18, Staff order management
 
 ### Prompts

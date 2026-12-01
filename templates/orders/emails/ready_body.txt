@@ -1,0 +1,17 @@
+{% autoescape off %}{# Plain text. Never give this template the order or its pickup code. Keep lines under 78 characters, so the console shows readable text, not quoted-printable. #}Hi {{ first_name }},
+
+Good news: your Buff Shop order {{ order_number }} is ready for pick up.
+
+{% for line in lines %}- {{ line.quantity }} × {{ line.product_name }}  ${{ line.line_total }}
+{% endfor %}
+Total to pay at pickup: ${{ total }}
+
+To collect it, show your pickup code or its QR code at the counter.
+Sign in to see them on your order page:
+{{ order_url }}
+
+For your security, we never send pickup codes by email. Anyone with
+the code can collect your order, so keep it private.
+
+Buff Shop
+{% endautoescape %}
