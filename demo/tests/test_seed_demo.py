@@ -380,7 +380,7 @@ def test_seed_places_demo_orders_through_checkout():
     output = seed()
 
     orders = demo_orders().order_by("order_number")
-    assert orders.count() == len(DEMO_ORDERS) == 6
+    assert orders.count() == len(DEMO_ORDERS) == 7
     assert [o.user.email for o in orders] == [demo.email for demo in DEMO_ORDERS]
     for order, demo in zip(orders, DEMO_ORDERS, strict=True):
         assert sorted((line.product_name, line.quantity) for line in order.lines.all()) == sorted(
@@ -393,10 +393,10 @@ def test_seed_places_demo_orders_through_checkout():
         assert order.order_number in output
         assert order.pickup_code not in output
         assert order.pickup_code_display not in output
-    assert "Orders: 6 orders created through checkout:" in output
+    assert "Orders: 7 orders created through checkout:" in output
 
 
-def test_seed_has_orders_in_placed_preparing_ready_and_both_kinds_of_cancel():
+def test_seed_has_orders_in_every_status_and_both_kinds_of_cancel():
     from orders.models import OrderStatus
 
     output = seed()
@@ -408,6 +408,7 @@ def test_seed_has_orders_in_placed_preparing_ready_and_both_kinds_of_cancel():
         "Placed",
         "Preparing",
         "Ready for Pick Up",
+        "Picked Up",
         "Placed",
         "Cancelled by customer",
         f"Cancelled by store: {STORE_CANCEL_REASON}",
@@ -416,6 +417,13 @@ def test_seed_has_orders_in_placed_preparing_ready_and_both_kinds_of_cancel():
         assert f"  {order.order_number}  {status}" in output
     assert demo_orders().placed().count() == 2  # the dashboard's "Orders (2)"
     assert orders.filter(status=OrderStatus.CANCELLED).count() == 2
+    assert set(orders.values_list("status", flat=True)) == set(OrderStatus.values)
+
+
+DEFAULT_REASONS = {
+    "customer": "Cancelled by customer",
+    "pickup": "Pickup code checked at handover",
+}
 
 
 def test_every_demo_status_move_is_recorded_by_the_right_person():
@@ -428,8 +436,7 @@ def test_every_demo_status_move_is_recorded_by_the_right_person():
     for order, demo in zip(orders, DEMO_ORDERS, strict=True):
         changes = OrderStatusChange.objects.filter(order=order).order_by("pk")
         assert [(c.new_status, c.reason) for c in changes] == [
-            (move.status, move.reason or ("Cancelled by customer" if move.by == "customer" else ""))
-            for move in demo.moves
+            (move.status, move.reason or DEFAULT_REASONS.get(move.by, "")) for move in demo.moves
         ]
         for change, move in zip(changes, demo.moves, strict=True):
             assert change.changed_by == (order.user if move.by == "customer" else staff)
@@ -483,7 +490,8 @@ def test_seed_emails_each_move_into_ready_without_the_code(
         output = seed()
 
     into_ready = OrderStatusChange.objects.filter(new_status="ready").select_related("order")
-    assert len(mailoutbox) == into_ready.count() == 2  # one bounced back to Preparing
+    # Sam's two (one bounced back to Preparing) and Jordan's handed-over order.
+    assert len(mailoutbox) == into_ready.count() == 3
     assert sorted(email.to[0] for email in mailoutbox) == sorted(
         change.order.user.email for change in into_ready
     )
@@ -497,7 +505,7 @@ def test_seed_emails_each_move_into_ready_without_the_code(
 
     with django_capture_on_commit_callbacks(execute=True):
         seed()
-    assert len(mailoutbox) == 2  # a rerun moves no orders, so it sends nothing
+    assert len(mailoutbox) == 3  # a rerun moves no orders, so it sends nothing
 
 
 def test_rerun_places_no_more_orders():
@@ -543,8 +551,101 @@ def test_a_demo_order_the_stock_cannot_fill_is_skipped_without_changes():
 
     # Sam's and Jordan's water bottle orders are skipped; their other orders go through.
     assert demo_orders().filter(user__email="sam@buffshop.test").count() == 2
-    assert demo_orders().filter(user__email="jordan@buffshop.test").count() == 2
-    assert "Orders: 4 orders created" in output
+    assert demo_orders().filter(user__email="jordan@buffshop.test").count() == 3
+    assert "Orders: 5 orders created" in output
     sam = User.objects.get(email="sam@buffshop.test")
     assert not sam.cart.lines.exists()  # the skipped order took its cart lines back
     assert not StockMovement.objects.filter(product__title="Maroon Water Bottle").exists()
+
+
+# --- Pickup demo (Phase 10) ------------------------------------------------------
+
+
+def known_code_order():
+    from orders.models import Order
+
+    return Order.objects.get(user__email="sam@buffshop.test", status="ready")
+
+
+def test_demo_order_is_handed_over_through_pickup_verification():
+    from orders.models import OrderStatus, OrderStatusChange
+
+    seed()
+
+    staff = User.objects.get(email=STAFF.email)
+    picked_up = demo_orders().get(status=OrderStatus.PICKED_UP)
+    assert picked_up.user.email == "jordan@buffshop.test"
+    handover = OrderStatusChange.objects.get(order=picked_up, new_status=OrderStatus.PICKED_UP)
+    assert (handover.old_status, handover.changed_by, handover.reason) == (
+        OrderStatus.READY,
+        staff,
+        "Pickup code checked at handover",
+    )
+    # Handover never touches stock: only its checkout movements exist.
+    kinds = set(StockMovement.objects.filter(order=picked_up).values_list("kind", flat=True))
+    assert kinds == {MovementKind.CHECKOUT}
+
+
+def test_ready_demo_order_gets_the_documented_code_in_development(settings):
+    settings.DEBUG = True  # the test runner turns DEBUG off; the dev server has it on
+
+    output = seed()
+
+    order = known_code_order()
+    assert order.pickup_code == "K7F29Q"
+    assert f"{order.order_number} uses the documented demo pickup code" in output
+    assert "K7F29Q" not in output and "K7F-29Q" not in output
+    # Only that order; every other demo order keeps a random code.
+    assert demo_orders().filter(pickup_code="K7F29Q").count() == 1
+
+    # Idempotent: a rerun changes no codes and adds no orders.
+    codes = dict(demo_orders().values_list("order_number", "pickup_code"))
+    seed()
+    assert dict(demo_orders().values_list("order_number", "pickup_code")) == codes
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"DEBUG": False},
+        {"ALLOW_DEMO_SEED": False},
+        {"DEMO_PICKUP_CODE": None},
+        {"DEMO_PICKUP_CODE": "K7F-29O"},  # not a valid code
+    ],
+    ids=["debug-off", "seed-not-allowed", "no-demo-code", "invalid-demo-code"],
+)
+def test_known_code_needs_every_safeguard(settings, overrides):
+    from demo.seed import demo_pickup_code
+
+    settings.DEBUG = True
+    settings.ALLOW_DEMO_SEED = True
+    settings.DEMO_PICKUP_CODE = "K7F29Q"
+    assert demo_pickup_code() == "K7F29Q"
+
+    for name, value in overrides.items():
+        if value is None:
+            del settings.DEMO_PICKUP_CODE
+        else:
+            setattr(settings, name, value)
+    assert demo_pickup_code() is None
+
+
+def test_known_code_is_not_used_when_debug_is_off():
+    # The test runner runs with DEBUG off, like production: codes stay random.
+    seed()
+    assert not demo_orders().filter(pickup_code="K7F29Q").exists()
+    assert "uses the documented demo pickup code" not in seed()
+
+
+def test_known_code_is_never_given_to_a_second_order(settings):
+    from orders.tests.factories import OrderFactory
+
+    settings.DEBUG = True
+    existing = OrderFactory(pickup_code="K7F29Q")
+
+    output = seed()
+
+    assert known_code_order().pickup_code != "K7F29Q"
+    existing.refresh_from_db()
+    assert existing.pickup_code == "K7F29Q"
+    assert "uses the documented demo pickup code" not in output

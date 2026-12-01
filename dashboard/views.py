@@ -5,12 +5,23 @@ from django.http import HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect
 from django.template.response import TemplateResponse
 from django.urls import reverse
+from django.utils.decorators import method_decorator
 from django.views import View
+from django.views.decorators.cache import never_cache
+from django.views.decorators.debug import sensitive_post_parameters
 from django.views.generic import DetailView, ListView, TemplateView
 
 from catalog.models import Product
 from orders.models import Order, OrderStatus
-from orders.services import StaleStatus, TransitionRefused, change_status
+from orders.services import (
+    HandoverRefused,
+    PickupOutcome,
+    StaleStatus,
+    TransitionRefused,
+    change_status,
+    check_pickup_code,
+    confirm_handover,
+)
 from orders.transitions import Actor, is_allowed, next_step, previous_step
 from stock.services import DuplicateSubmission, InsufficientStock, change_stock
 
@@ -18,6 +29,7 @@ from .access import StaffRequiredMixin
 from .forms import (
     STOCK_FORMS,
     OrderActionForm,
+    PickupCodeForm,
     ReceiveStockForm,
     StaffCancelForm,
     StockAdjustmentForm,
@@ -352,3 +364,91 @@ class OrderCancelView(OrderActionView):
             return super().form_invalid(order, form)
         context = staff_order_context(order, cancel_form=form)
         return TemplateResponse(self.request, "dashboard/order_detail.html", context)
+
+
+# --- Pickup verification ---------------------------------------------------------------
+
+
+def is_htmx(request) -> bool:
+    return request.headers.get("HX-Request") == "true"
+
+
+class PickupResultMixin:
+    """Renders the pickup page, or for htmx only its result region.
+
+    htmx always gets 200, because it doesn't swap 4xx responses. Without
+    JavaScript, a paused staff member gets 429 Too Many Requests.
+    """
+
+    template_name = "dashboard/pickup.html"
+    partial_template_name = "dashboard/_pickup_result.html"
+
+    def render_result(self, form, *, check=None):
+        context = {"form": form, "check": check}
+        if is_htmx(self.request):
+            # The partial replaces only the result region, so a form error
+            # (a blank code) is shown there, or htmx would swap in nothing.
+            context["form_errors"] = [e for errors in form.errors.values() for e in errors]
+            return TemplateResponse(self.request, self.partial_template_name, context)
+        paused = check is not None and check.outcome == PickupOutcome.RATE_LIMITED
+        return TemplateResponse(
+            self.request, self.template_name, context, status=429 if paused else 200
+        )
+
+
+# never_cache: the page echoes the typed code back. sensitive_post_parameters:
+# the code is masked in any exception report. The code is only ever POSTed, so
+# it never appears in a URL, the server's request log or the browser history.
+PICKUP_PRIVACY = [never_cache, sensitive_post_parameters("code")]
+
+
+@method_decorator(PICKUP_PRIVACY, name="dispatch")
+class PickupView(StaffRequiredMixin, PickupResultMixin, TemplateView):
+    """Handover at the counter: staff type the customer's pickup code.
+
+    GET shows the empty form. POST checks the code (``check_pickup_code()``,
+    which changes no order) and shows the result: the customer, items, total
+    and Confirm Handover for a Ready order, or why the code was refused.
+    """
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context.setdefault("form", PickupCodeForm())
+        return context
+
+    def post(self, request, *args, **kwargs):
+        form = PickupCodeForm(request.POST)
+        if not form.is_valid():
+            return self.render_result(form)
+        return self.render_result(
+            form, check=check_pickup_code(form.cleaned_data["code"], user=request.user)
+        )
+
+
+@method_decorator(PICKUP_PRIVACY, name="dispatch")
+class PickupConfirmView(StaffRequiredMixin, PickupResultMixin, View):
+    """POST only. Confirm Handover: the code is checked again, then the order is Picked Up.
+
+    Success: htmx gets the "Handed over" result; without JavaScript, a
+    redirect back to the empty pickup page with the message (the code is
+    never in the URL). A refusal (already used, no longer Ready, paused…)
+    shows why, on a normal page.
+    """
+
+    http_method_names = ["post"]
+
+    def post(self, request, *args, **kwargs):
+        form = PickupCodeForm(request.POST)
+        if not form.is_valid():
+            return self.render_result(form)
+        try:
+            change = confirm_handover(form.cleaned_data["code"], user=request.user)
+        except HandoverRefused as refused:
+            return self.render_result(form, check=refused.check)
+        order = change.order
+        message = f"Handed over. Order {order} for {order.user.get_full_name()} is now Picked Up."
+        if is_htmx(request):
+            context = {"form": PickupCodeForm(), "handed_over": message}
+            return TemplateResponse(request, self.partial_template_name, context)
+        messages.success(request, message)
+        return redirect("dashboard:pickup")

@@ -68,7 +68,7 @@
       </div>
     {% endif %}
     {% if order.status == "ready" %}
-      <p class="mt-3" id="handover-note">This order is ready. It is handed over only by checking the customer's pickup code.</p>
+      <p class="mt-3" id="handover-note">This order is ready. It is handed over only by checking the customer's pickup code on the <a href="{% url 'dashboard:pickup' %}" class="font-bold">Pickup page</a>.</p>
     {% elif order.status == "picked_up" or order.status == "cancelled" %}
       <p id="closed-note">This order is {{ order.get_status_display }}. No further changes can be made here.</p>
     {% endif %}

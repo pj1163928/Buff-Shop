@@ -374,13 +374,13 @@ Staff open `/dashboard/pickup/` and type a code. Case and hyphen are ignored. A 
 
 ### Acceptance criteria
 
-- [ ] The correct code on a Ready order shows the preview, and confirming moves it to Picked Up with a history row.
-- [ ] A wrong code shows "not found". A Picked Up order's code shows "already used". A Cancelled order's code shows "cancelled". A Placed or Preparing order's code is rejected as not ready.
-- [ ] Codes are normalised: `k7f29q`, `K7F-29Q` and ` k7f-29q ` all match.
-- [ ] **Repeated confirmation:** posting Confirm Handover twice, or from two sessions at once, leaves one Picked Up change, with no second history row and no error page.
-- [ ] Staff cancel, customer cancel and staff undo on a Picked Up order are all refused, and stock is unchanged.
-- [ ] The results area is a live region.
-- [ ] `seed_demo` includes a Ready order with a known code for the demo, plus a Picked Up order.
+- [x] The correct code on a Ready order shows the preview, and confirming moves it to Picked Up with a history row.
+- [x] A wrong code shows "not found". A Picked Up order's code shows "already used". A Cancelled order's code shows "cancelled". A Placed or Preparing order's code is rejected as not ready.
+- [x] Codes are normalised: `k7f29q`, `K7F-29Q` and ` k7f-29q ` all match.
+- [x] **Repeated confirmation:** posting Confirm Handover twice, or from two sessions at once, leaves one Picked Up change, with no second history row and no error page.
+- [x] Staff cancel, customer cancel and staff undo on a Picked Up order are all refused, and stock is unchanged.
+- [x] The results area is a live region.
+- [x] `seed_demo` includes a Ready order with a known code for the demo, plus a Picked Up order.
 
 ### TDD
 

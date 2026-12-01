@@ -1,0 +1,34 @@
+{% extends "dashboard/base.html" %}
+{% block title %}Pickup · Dashboard{% endblock %}
+{% block dashboard_content %}
+{% comment %}
+Handover at the counter. The code is always POSTed (never in a URL). The form
+works without JavaScript; hx-post only upgrades it to swap the result region.
+{% endcomment %}
+<h1 id="pickup-heading" class="text-3xl uppercase sm:text-4xl">Pickup</h1>
+<p class="mt-2 max-w-2xl text-lg">Type the code the customer shows you. An order is handed over only when its code matches and it is Ready for Pick Up.</p>
+
+<div class="mt-6 grid grid-cols-1 gap-6 xl:grid-cols-[22rem_1fr]">
+  <section class="card h-fit" aria-labelledby="code-heading">
+    <h2 id="code-heading" class="mb-3 flex items-center gap-2 text-xl">{% include "icons/qrcode.svg" with class="h-5 w-5" %} Check a code</h2>
+    <form method="post" action="{% url 'dashboard:pickup' %}" id="pickup-form" novalidate
+          hx-post="{% url 'dashboard:pickup' %}" hx-target="#pickup-result" hx-swap="innerHTML">
+      {% csrf_token %}
+      {% include "includes/form_errors.html" %}
+      {% include "includes/field.html" with field=form.code %}
+      <button type="submit" class="btn-primary w-full" id="check-button">Check code</button>
+    </form>
+  </section>
+
+  {% comment %}
+  A polite live region that stays in the page; htmx swaps only its inside, so
+  screen readers announce each result. After a swap: a handover clears the
+  code box for the next customer, and if the focused button was swapped away,
+  focus moves to the result's heading.
+  {% endcomment %}
+  <div id="pickup-result" aria-live="polite"
+       hx-on::after-settle="if (this.querySelector('[data-handed-over]')) document.getElementById('id_code').value = ''; if (document.activeElement === document.body) document.getElementById('pickup-result-heading')?.focus()">
+    {% include "dashboard/_pickup_result.html" %}
+  </div>
+</div>
+{% endblock %}

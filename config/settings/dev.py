@@ -25,3 +25,9 @@ TAILWIND_CLI_DIST_CSS = "css/site.css"
 
 # seed_demo may run here (development and the localhost demo only).
 ALLOW_DEMO_SEED = True
+
+# The fixed demo pickup code (shown as K7F-29Q) that seed_demo gives Sam's
+# Ready order, so the handover can be demonstrated without looking it up.
+# It is used only when ALL THREE hold: ALLOW_DEMO_SEED is True, DEBUG is True
+# and this is set (demo.seed.demo_pickup_code()). Never define it anywhere else.
+DEMO_PICKUP_CODE = "K7F29Q"

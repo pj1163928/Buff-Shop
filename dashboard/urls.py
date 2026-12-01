@@ -37,4 +37,6 @@ urlpatterns = [
         views.OrderCancelView.as_view(),
         name="order_cancel",
     ),
+    path("pickup/", views.PickupView.as_view(), name="pickup"),
+    path("pickup/confirm/", views.PickupConfirmView.as_view(), name="pickup_confirm"),
 ]

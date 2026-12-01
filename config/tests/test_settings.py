@@ -107,3 +107,29 @@ def test_production_email_links_can_be_set_explicitly():
     assert _prod_site_url(DJANGO_SITE_URL="https://buffshop.example.edu") == (
         "https://buffshop.example.edu"
     )
+
+
+def test_production_settings_can_never_enable_the_demo_pickup_code():
+    """The fixed demo code needs ALLOW_DEMO_SEED, DEBUG and DEMO_PICKUP_CODE; prod has none."""
+    result = _run_manage(
+        "shell",
+        "-c",
+        "from django.conf import settings; from demo.seed import demo_pickup_code; "
+        "print(settings.ALLOW_DEMO_SEED, settings.DEBUG, "
+        "hasattr(settings, 'DEMO_PICKUP_CODE'), demo_pickup_code())",
+        env_overrides={
+            "DJANGO_SETTINGS_MODULE": "config.settings.prod",
+            "DJANGO_SECRET_KEY": "test-only-" + "k8Qz2xWv9Lm4Rt7Yp3Nc6Bh1Jd5Gf0Sa" * 2,
+            "DJANGO_ALLOWED_HOSTS": "shop.example.edu",
+        },
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip().splitlines()[-1] == "False False False None"
+
+
+def test_only_dev_settings_define_the_demo_pickup_code():
+    from config.settings import base, dev
+
+    assert not hasattr(base, "DEMO_PICKUP_CODE")
+    assert dev.DEMO_PICKUP_CODE == "K7F29Q"
+    assert "DEMO_PICKUP_CODE" not in (BASE_DIR / "config/settings/prod.py").read_text()

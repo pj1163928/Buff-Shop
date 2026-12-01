@@ -16,13 +16,15 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.db import models
-from django.db.models import F
+from django.db.models import F, Q
+from django.db.models.functions import Length, Upper
+from django.db.models.lookups import Exact
 from django.utils import timezone
 
 from catalog.models import Product
 from stock.models import ImmutableHistoryError
 
-from .codes import format_pickup_code
+from .codes import PICKUP_CODE_LENGTH, format_pickup_code
 
 
 class OrderStatus(models.TextChoices):
@@ -118,6 +120,18 @@ class Order(models.Model):
                     )
                 ),
                 name="orders_order_cancellation_matches_status",
+            ),
+            # Every stored code is already normalised (6 characters, upper case,
+            # no hyphen or space, none of the look-alikes 0/O/1/I), so a typed
+            # code, normalised the same way, can only ever match exactly. With
+            # the unique constraint on the field, one code means one order.
+            models.CheckConstraint(
+                condition=Q(
+                    Exact(Length("pickup_code"), PICKUP_CODE_LENGTH),
+                    Exact(F("pickup_code"), Upper("pickup_code")),
+                    *(~Q(pickup_code__contains=ch) for ch in "- 01IO"),
+                ),
+                name="orders_order_pickup_code_normalised",
             ),
         ]
 
@@ -228,3 +242,25 @@ class OrderStatusChange(models.Model):
 
     def delete(self, *args, **kwargs):
         raise ImmutableHistoryError("Order history can't be deleted.")
+
+
+class PickupFailure(models.Model):
+    """One pickup code check or Confirm Handover by a staff member that didn't match a Ready order.
+
+    Used only to pause pickup checks after too many failures (brute-force
+    protection, ``orders.services``). It never stores the code that was typed.
+    Rows older than the window are deleted on the next check, so the table
+    stays small.
+    """
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="pickup_failures"
+    )
+    failed_at = models.DateTimeField(db_index=True)
+
+    class Meta:
+        ordering = ["failed_at", "pk"]
+        indexes = [models.Index(fields=["user", "failed_at"], name="orders_pickupfail_user_at")]
+
+    def __str__(self) -> str:
+        return f"Failed pickup check by user {self.user_id} at {self.failed_at:%Y-%m-%d %H:%M}"

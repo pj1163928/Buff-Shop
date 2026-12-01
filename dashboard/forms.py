@@ -123,3 +123,34 @@ class StaffCancelForm(OrderActionForm):
         # CharField strips spaces first, so a blank reason counts as missing.
         error_messages={"required": "Enter a reason for cancelling. The customer will see it."},
     )
+
+
+# --- Pickup verification ------------------------------------------------------------
+
+
+class PickupCodeForm(forms.Form):
+    """The code the customer shows at the counter, typed by staff.
+
+    Case, spaces and the hyphen don't matter: the code is normalised and
+    checked by ``orders.services`` before any order is looked up.
+    """
+
+    code = forms.CharField(
+        label="Pickup code",
+        # Generous, so a pasted code with spaces still fits; anything longer
+        # can't be a pickup code.
+        max_length=20,
+        help_text="6 characters, e.g. K7F-29Q. Case and the hyphen don't matter.",
+        error_messages={
+            "required": "Enter the pickup code.",
+            "max_length": "That is too long for a pickup code. Codes look like K7F-29Q.",
+        },
+        widget=forms.TextInput(
+            attrs={
+                "autocomplete": "off",
+                "autocapitalize": "characters",
+                "spellcheck": "false",
+                "class": "font-mono uppercase tracking-widest",
+            }
+        ),
+    )

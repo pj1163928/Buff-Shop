@@ -135,6 +135,10 @@ SITE_URL = "http://localhost:8000"
 # --- Logging ------------------------------------------------------------------
 # The project's own loggers (e.g. "orders.emails" when a Ready email can't be
 # sent) print to the console with a timestamp. Never log a pickup code.
+# Exception reports (debug pages, error emails) mask pickup codes everywhere,
+# not just in the decorated views and functions (config/error_reports.py).
+DEFAULT_EXCEPTION_REPORTER_FILTER = "config.error_reports.PickupCodeSafeExceptionReporterFilter"
+
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,

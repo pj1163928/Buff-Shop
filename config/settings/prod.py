@@ -5,6 +5,11 @@ Optional: DJANGO_CSRF_TRUSTED_ORIGINS, DJANGO_SQLITE_PATH, DJANGO_EMAIL_HOST,
 DJANGO_EMAIL_PORT, DJANGO_EMAIL_HOST_USER, DJANGO_EMAIL_HOST_PASSWORD,
 DJANGO_DEFAULT_FROM_EMAIL, DJANGO_SITE_URL (for links in emails; defaults to
 https://<the first allowed host>).
+
+Pickup codes must never reach a log, monitor or error tracker. The app keeps
+them out of URLs, logs and Django's exception reports; the proxy, monitoring
+and error-reporting set-up a deployment needs is listed in
+docs/business-rules.md ("Keeping pickup codes private").
 """
 
 import os

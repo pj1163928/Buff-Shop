@@ -11,6 +11,7 @@
 @source "../templates";
 @source "../accounts";
 @source "../catalog";
+@source "../dashboard";
 
 @theme {
   --font-sans: "Nunito Sans", ui-sans-serif, system-ui, sans-serif;

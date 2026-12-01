@@ -23,6 +23,12 @@
           Orders (<span id="placed-order-count">{{ placed_order_count }}</span><span class="sr-only"> new</span>)
         </a>
       </li>
+      <li>
+        <a href="{% url 'dashboard:pickup' %}" class="dash-link"{% if request.resolver_match.url_name|slice:":6" == "pickup" %} aria-current="page"{% endif %}>
+          {% include "icons/qrcode.svg" %}
+          Pickup
+        </a>
+      </li>
     </ul>
   </nav>
   <div class="min-w-0 flex-1">

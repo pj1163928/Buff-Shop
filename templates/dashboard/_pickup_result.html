@@ -1,0 +1,53 @@
+{% comment %}
+The result of checking a pickup code. Swapped into #pickup-result (a polite
+live region) by htmx, or included in the full page without JavaScript.
+The pickup code is never shown here; for a rejected code, nothing about the
+customer or their order is shown either, only the order number.
+Every state has a heading (#pickup-result-heading, tabindex -1) so the page
+can move focus to it when the focused button has been swapped away.
+{% endcomment %}
+{% if form_errors %}
+  <section class="card border-l-4 border-danger" aria-labelledby="pickup-result-heading" id="pickup-form-error">
+    <h2 id="pickup-result-heading" tabindex="-1" class="mb-1 flex items-center gap-2 text-2xl">{% include "icons/circle-exclamation.svg" with class="h-5 w-5" %} Nothing was checked.</h2>
+    {% for error in form_errors %}<p class="text-lg">{{ error }}</p>{% endfor %}
+  </section>
+{% elif handed_over %}
+  <section class="card border-l-4 border-success" aria-labelledby="pickup-result-heading" id="pickup-handed-over" data-handed-over>
+    <h2 id="pickup-result-heading" tabindex="-1" class="mb-1 flex items-center gap-2 text-2xl">{% include "icons/circle-check.svg" with class="h-5 w-5" %} Handed over</h2>
+    <p class="text-lg">{{ handed_over }}</p>
+    <p class="mt-2 text-muted">Type the next customer's code to check another order.</p>
+  </section>
+{% elif check.ok %}
+  {% with order=check.order %}
+    <section class="card border-l-4 border-success" aria-labelledby="pickup-result-heading" id="pickup-preview">
+      <h2 id="pickup-result-heading" tabindex="-1" class="mb-1 flex items-center gap-2 text-2xl">{% include "icons/circle-check.svg" with class="h-5 w-5" %} {{ check.heading }}</h2>
+      <p class="text-lg">Order <strong id="pickup-order-number">{{ order.order_number }}</strong> for <strong id="pickup-customer">{{ order.user.get_full_name }}</strong></p>
+      <h3 class="mt-4 mb-2 text-lg">Items</h3>
+      <ul class="divide-y divide-line rounded border border-line" role="list" id="pickup-items">
+        {% for line in order.lines.all %}
+          <li class="flex justify-between gap-4 px-4 py-2">
+            <span><strong>{{ line.quantity }}</strong> × {{ line.product_name }}</span>
+            <span>${{ line.line_total }}</span>
+          </li>
+        {% endfor %}
+      </ul>
+      <p class="mt-3 text-xl font-bold" id="pickup-total">Total to collect: ${{ order.total }}</p>
+      <p class="mt-1 text-muted">Check the items with the customer and take payment, then confirm. Handover can't be undone.</p>
+      {% comment %}The code goes back in the POST body (never the URL) and the server checks it again.{% endcomment %}
+      <form method="post" action="{% url 'dashboard:pickup_confirm' %}" class="mt-5"
+            hx-post="{% url 'dashboard:pickup_confirm' %}" hx-target="#pickup-result" hx-swap="innerHTML" hx-disabled-elt="find button">
+        {% csrf_token %}
+        <input type="hidden" name="code" value="{{ form.cleaned_data.code }}">
+        <button type="submit" class="btn-primary w-full" id="confirm-handover-button">{% include "icons/circle-check.svg" %} Confirm Handover</button>
+      </form>
+    </section>
+  {% endwith %}
+{% elif check %}
+  <section class="card border-l-4 {% if check.outcome == 'rate_limited' %}border-warning{% else %}border-danger{% endif %}" aria-labelledby="pickup-result-heading" id="pickup-refusal" data-outcome="{{ check.outcome }}">
+    <h2 id="pickup-result-heading" tabindex="-1" class="mb-1 flex items-center gap-2 text-2xl">
+      {% if check.outcome == "rate_limited" %}{% include "icons/triangle-exclamation.svg" with class="h-5 w-5" %}{% else %}{% include "icons/circle-xmark.svg" with class="h-5 w-5" %}{% endif %}
+      {{ check.heading }}.
+    </h2>
+    <p class="text-lg">{{ check.detail }}</p>
+  </section>
+{% endif %}

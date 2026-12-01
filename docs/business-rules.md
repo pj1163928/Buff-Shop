@@ -48,7 +48,7 @@ Read when touching stock, checkout, order status, cancellation, pickup codes, ac
 - Every change logs who, when, old status, new status and reason.
 - Every cancel restores stock. Cancelled orders are excluded from revenue and best-sellers.
 - **`orders.services.change_status()`** makes every move. In one `transaction.atomic()` (IMMEDIATE: SQLite's write lock):
-  1. refuses `Actor.PICKUP` (Picked Up is reached only through pickup verification, Phase 10), any move the table doesn't allow, a customer acting on someone else's order, and a "staff" user who isn't active staff (`TransitionRefused`);
+  1. refuses `Actor.PICKUP` (Picked Up is reached only through `confirm_handover()`, see [Pickup code](#pickup-code-fr-a2)), any move the table doesn't allow, a customer acting on someone else's order, and a "staff" user who isn't active staff (`TransitionRefused`);
   2. one conditional UPDATE, `filter(pk=…, status=<the status the caller saw>).update(…)`, checked for exactly one row, else `StaleStatus` with the current status. So two people acting at once can't both succeed, and a cancel restores stock once;
   3. writes **exactly one** `OrderStatusChange`. If it fails, the UPDATE rolls back;
   4. a move into Cancelled saves who cancelled (customer or store, plus the store's reason) in the same UPDATE, and returns every line's units through `change_stock(kind=CANCEL, order=order)`;
@@ -61,11 +61,37 @@ Read when touching stock, checkout, order status, cancellation, pickup codes, ac
 
 ## Pickup code (FR-A2)
 - Random, 6 characters, with no 0/O or 1/I (`orders.codes`, the `secrets` module). Stored as `K7F29Q`, displayed as `K7F-29Q`. Not derived from the order number. Unique among all orders, ever.
+- **One code means one order.** The field is `unique`, and a DB `CheckConstraint` (`orders_order_pickup_code_normalised`) keeps every stored code normalised: 6 characters, upper case, no hyphen or space, none of 0/O/1/I. A typed code, normalised the same way, can only match exactly. If a lookup ever found two orders, it fails safe (`AMBIGUOUS`: nothing handed over, an error logged with the order numbers only).
 - The QR code encodes the same code.
-- Accept typed codes in any case, with or without the hyphen.
-- Valid only while the order is Ready. Otherwise the message is "not found", "already used" or "cancelled".
-- A match shows the customer name and items, then **Confirm Handover**.
-- **Never** put the code in email, logs or the AI assistant. Messages and `__str__` use the order number. `seed_demo` doesn't print codes. Pages showing it are `never_cache`.
+- **Typed codes** (`/dashboard/pickup/`): raw input over `MAX_TYPED_PICKUP_CODE_LENGTH` (20) is refused first; then spaces and hyphens are removed and it is upper-cased (`normalize_pickup_code()`); then anything not 6 alphabet characters is refused (`INVALID`) **before any order lookup**.
+- **`orders.services.check_pickup_code(typed, *, user)`** never changes an order. Outcomes (`PickupOutcome`), with the exact words staff see (`PickupCheck.message`):
+  - `READY`: the preview, the only state that shows the customer's name, items and "Total to collect"
+  - `INVALID`: "Not a valid pickup code. Codes contain 6 characters using permitted letters and digits 2–9. The letters I and O are not used. Example: ABC-234."
+  - `NOT_FOUND`: "Not found. No order has this pickup code. …"
+  - `ALREADY_USED` (Picked Up): "Already used. Order BUF-… has already been picked up, …"
+  - `CANCELLED`: "Cancelled. Order BUF-… was cancelled, so its pickup code no longer works."
+  - `NOT_READY` (Placed, Preparing): "Not ready yet. Order BUF-… is Preparing. …"
+  - `AMBIGUOUS`, `RATE_LIMITED` (below)
+  - A rejection names the order at most by its number, never the customer, items or total.
+- **`orders.services.confirm_handover(typed, *, user)`** is **the only way to Picked Up**. The Confirm Handover form posts the code again and it is checked again. In one transaction (IMMEDIATE): the same checks, then the conditional UPDATE "Picked Up WHERE status is Ready" and exactly one `OrderStatusChange` (Ready → Picked Up, by the staff member, reason "Pickup code checked at handover"), through the shared `_apply_status_change()` that `change_status()` also uses, so the UPDATE and the history row are saved together or not at all. **Stock is never touched.** It asks `is_allowed(READY, PICKED_UP, Actor.PICKUP)`. A refusal raises `HandoverRefused` (`.check`), after the transaction is saved so the failure still counts. A second confirm, a race lost to another staff member, or an order undone/cancelled since the preview gets the matching refusal, never an error page.
+- Only active staff may check or confirm (`TransitionRefused` otherwise), on top of `StaffRequiredMixin`.
+- **Picked Up is final in the normal flow:** no staff undo, no staff or customer cancel, no stock restore (the transition table has no move out of it). Only the superuser override (Phase 17) can leave it.
+- **Brute-force protection:** `PICKUP_FAILURE_LIMIT` (10) failed checks or confirms by one staff member within `PICKUP_FAILURE_WINDOW` (15 minutes) pause that staff member's checks and confirms, **even for a correct code**, with nothing looked up (`RATE_LIMITED`: "Too many codes that didn't work. … paused for you for N more minutes."). Every non-Ready result counts, malformed input included; a blank field is a form error and doesn't. Paused attempts aren't counted, so the pause always ends once enough failures are 15 minutes old. Failures are `orders.PickupFailure` rows (staff member and time only, never the code); expired rows are deleted on every check. The count and the new failure are one IMMEDIATE transaction, so simultaneous requests can't get past the limit together. Reaching the limit logs one warning (staff user id only). Without JavaScript a paused request gets HTTP 429.
+- **Never** put the code in email, logs, URLs or the AI assistant. Messages and `__str__` use the order number. `seed_demo` doesn't print codes. Pages showing it are `never_cache`.
+
+### Keeping pickup codes private (also in production)
+In the app:
+- Codes are only ever **POSTed** (check and confirm), never in a URL or query string, so they never reach the server's request log, browser history or a `Referer` header. Redirects never carry them.
+- The pickup views are `never_cache` and `sensitive_post_parameters("code")`; the service functions are `sensitive_variables`. **`config.error_reports.PickupCodeSafeExceptionReporterFilter`** (`DEFAULT_EXCEPTION_REPORTER_FILTER`) also masks, in every traceback frame, any value containing the posted code (Django's own frames included), and hides any `*PICKUP_CODE*` setting.
+- The app logs no request bodies. Log lines name order numbers and staff ids only. `PickupFailure` stores no code. There is no analytics or tracking script.
+
+Operational requirements for anyone deploying it (the app can't enforce these):
+- **Reverse proxy / load balancer:** don't enable request-body logging (nginx `$request_body`, Apache `mod_dumpio`/`mod_security` audit logs, cloud WAF full-request logging), or exclude `POST /dashboard/pickup/` and `/dashboard/pickup/confirm/`. Don't mirror or replay request bodies to other services.
+- **Monitoring / APM** (New Relic, Datadog, Elastic APM, OpenTelemetry): turn off request-body or form-parameter capture, or add `code` to the scrubbed fields.
+- **External exception reporting** (Sentry, Rollbar, Bugsnag): they don't use Django's reporter filter. Keep `send_default_pii=False`, turn off request-body and local-variable capture (Sentry: `max_request_body_size="never"`, `include_local_variables=False`), or scrub `code` and any 6-character code in a `before_send` hook.
+- **Session replay / front-end analytics:** none is installed; if one is ever added, mask the pickup page's input and result region.
+- **Admin emails** (`ADMINS`) use the project filter above, so they are covered.
+- `DEMO_PICKUP_CODE` must exist only in `config/settings/dev.py` (a test checks production can't enable it).
 
 ## Accounts
 - Lockout: `django-axes`, by email only (not IP). 5 failures cause a 15-minute lock.

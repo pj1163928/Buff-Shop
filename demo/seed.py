@@ -43,6 +43,14 @@ Safe to run repeatedly. What a second run does:
   rerun adds none, and nothing left in a cart during a demo is ordered by
   mistake). An order the stock can no longer fill is skipped, changing
   nothing. Pickup codes are never printed.
+* **Pickup demo:** Jordan's first order is handed over at the counter through
+  the real pickup verification (``confirm_handover()``), so it ends Picked Up.
+  Sam's Ready order gets the fixed demo pickup code (``K7F-29Q``, documented in
+  docs/workflow.md) instead of a random one, but only when ``demo_pickup_code()``
+  allows it: ``ALLOW_DEMO_SEED`` and ``DEBUG`` are both True and the settings
+  define ``DEMO_PICKUP_CODE`` (only ``config/settings/dev.py`` does), so no one
+  misconfigured flag can bring a known code into production. It is applied
+  only when that order is created, and never if another order already has it.
 * Nothing else in the database is touched.
 """
 
@@ -52,6 +60,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
 
+from django.conf import settings
 from django.contrib.auth.hashers import check_password
 from django.core.files import File
 from django.db import transaction
@@ -59,8 +68,16 @@ from django.db import transaction
 from accounts.models import User
 from cart.models import Cart, CartLine
 from catalog.models import Category, Product
-from orders.models import OrderStatus
-from orders.services import CheckoutRefused, EmptyCart, change_status, place_order
+from orders.codes import is_valid_pickup_code
+from orders.models import Order, OrderStatus
+from orders.services import (
+    CheckoutRefused,
+    EmptyCart,
+    HandoverRefused,
+    change_status,
+    confirm_handover,
+    place_order,
+)
 from orders.transitions import Actor
 from stock.models import MovementKind
 from stock.services import change_stock
@@ -311,7 +328,9 @@ class DemoMove:
     """One status change made to a demo order after checkout, through ``change_status()``."""
 
     status: OrderStatus
-    by: Actor  # Actor.CUSTOMER (the order's customer) or Actor.STAFF (the demo staff account)
+    # Actor.CUSTOMER (the order's customer), Actor.STAFF (the demo staff account),
+    # or Actor.PICKUP (the demo staff account hands it over with its pickup code).
+    by: Actor
     reason: str = ""
 
 
@@ -320,6 +339,7 @@ def by_staff(status: OrderStatus, reason: str = "") -> DemoMove:
 
 
 CUSTOMER_CANCEL = DemoMove(OrderStatus.CANCELLED, Actor.CUSTOMER)
+HANDED_OVER = DemoMove(OrderStatus.PICKED_UP, Actor.PICKUP)
 
 
 @dataclass(frozen=True)
@@ -331,6 +351,8 @@ class DemoOrder:
     # Status changes made straight after it is placed, in order. None: it stays Placed.
     # It ends in the status of the last move.
     moves: tuple[DemoMove, ...] = ()
+    # Give it the fixed demo pickup code, if demo_pickup_code() allows it.
+    known_code: bool = False
 
     @property
     def status(self) -> OrderStatus:
@@ -347,10 +369,11 @@ STORE_CANCEL_REASON = "The bottles in stock were dented in delivery. Sorry! Plea
 
 # Only well-stocked products, so every demo stock status stays as listed above.
 # Grouped by customer: each customer's orders are placed together, in this order.
-# Between them: 2 Placed, 1 Preparing, 1 Ready for Pick Up, 1 cancelled by the
-# customer and 1 cancelled by the store. Several have realistic multi-step
-# histories, including staff undoing a step. Every move into Ready emails the
-# customer (printed to the console in development), as it would for real.
+# Between them: 2 Placed, 1 Preparing, 1 Ready for Pick Up (with the known demo
+# pickup code), 1 Picked Up, 1 cancelled by the customer and 1 cancelled by the
+# store. Several have realistic multi-step histories, including staff undoing a
+# step. Every move into Ready emails the customer (printed to the console in
+# development), as it would for real.
 DEMO_ORDERS: list[DemoOrder] = [
     DemoOrder(
         "sam@buffshop.test",
@@ -371,6 +394,13 @@ DEMO_ORDERS: list[DemoOrder] = [
         "sam@buffshop.test",
         (("Intro to Business Analytics (3rd ed.)", 1), ("Buff Hoodie – Small", 1)),
         moves=(by_staff(OrderStatus.PREPARING), by_staff(OrderStatus.READY)),
+        known_code=True,  # the one to hand over in the demo: K7F-29Q
+    ),
+    DemoOrder(
+        "jordan@buffshop.test",
+        (("Technical Writing Handbook", 1), ("Buffs Logo T-Shirt – Medium", 1)),
+        # Collected at the counter: handed over through pickup verification.
+        moves=(by_staff(OrderStatus.PREPARING), by_staff(OrderStatus.READY), HANDED_OVER),
     ),
     DemoOrder(
         "jordan@buffshop.test",
@@ -418,6 +448,8 @@ class SeedReport:
     cart_lines_added: int = 0
     # The demo orders placed by this run: (order number, where it ended up in words).
     orders_placed: list[tuple[str, str]] = field(default_factory=list)
+    # The order given the fixed demo pickup code by this run, if any (never the code).
+    known_code_order: str = ""
 
 
 def _still_has_demo_password(user: User, account: DemoAccount) -> bool:
@@ -520,7 +552,35 @@ def _fill_demo_cart() -> int:
     return added
 
 
-def _place_demo_orders(staff: User) -> list[tuple[str, str]]:
+def demo_pickup_code() -> str | None:
+    """The fixed demo pickup code, or None unless every safeguard allows it.
+
+    All three must hold, so no single misconfigured setting can enable it:
+    ``ALLOW_DEMO_SEED`` is True, ``DEBUG`` is True, and ``DEMO_PICKUP_CODE``
+    is set to a valid code (only ``config/settings/dev.py`` sets it).
+    """
+    code = getattr(settings, "DEMO_PICKUP_CODE", None)
+    if getattr(settings, "ALLOW_DEMO_SEED", False) is not True or settings.DEBUG is not True:
+        return None
+    if not isinstance(code, str) or not is_valid_pickup_code(code):
+        return None
+    return code
+
+
+def _apply_demo_pickup_code(order: Order) -> bool:
+    """Give a just-placed demo ``order`` the fixed demo code, if allowed and unused.
+
+    Returns whether it was applied. Never prints or logs the code.
+    """
+    code = demo_pickup_code()
+    if code is None or Order.objects.filter(pickup_code=code).exists():
+        return False
+    Order.objects.filter(pk=order.pk).update(pickup_code=code)
+    order.pickup_code = code
+    return True
+
+
+def _place_demo_orders(staff: User, report: SeedReport) -> list[tuple[str, str]]:
     """Place the demo orders for customers who have none, then make their status moves.
 
     Returns each new order's number and final status in words.
@@ -542,7 +602,14 @@ def _place_demo_orders(staff: User) -> list[tuple[str, str]]:
                         if product is not None:
                             cart.add(product, quantity)
                     order = place_order(user, submission_token=uuid.uuid4()).order
+                    if demo.known_code and _apply_demo_pickup_code(order):
+                        report.known_code_order = order.order_number
                     for move in demo.moves:
+                        if move.by == Actor.PICKUP:
+                            # The real handover: the code is checked, as at the counter.
+                            confirm_handover(order.pickup_code, user=staff)
+                            order.refresh_from_db()
+                            continue
                         # The real status change: a history row each, and a
                         # cancel puts the stock back.
                         change_status(
@@ -552,8 +619,10 @@ def _place_demo_orders(staff: User) -> list[tuple[str, str]]:
                             user=user if move.by == Actor.CUSTOMER else staff,
                             reason=move.reason,
                         )
-            except (CheckoutRefused, EmptyCart):
-                continue  # stock changed during a demo: skip it, nothing changed
+            except (CheckoutRefused, EmptyCart, HandoverRefused):
+                # Stock changed during a demo, or the demo staff account's pickup
+                # checks are paused: skip it, nothing changed.
+                continue
             shown = order.cancellation_display or order.get_status_display()
             placed.append((order.order_number, shown))
     return placed
@@ -594,6 +663,6 @@ def seed_demo() -> SeedReport:
             if _attach_demo_photo(product, item):
                 report.images_attached += 1
 
-        report.orders_placed = _place_demo_orders(staff)
+        report.orders_placed = _place_demo_orders(staff, report)
         report.cart_lines_added = _fill_demo_cart()
     return report

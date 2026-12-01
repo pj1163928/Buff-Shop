@@ -27,6 +27,140 @@ Each entry has this shape:
     - **Outcome:** what was built and what was kept
     - **Deviations:** recommendations overridden, follow-up questions asked
     - **Sideways:** failures, wrong turns, and how they were caught
+## 2026-11-30 — Buff Shop: Phase 10/18, Pickup verification by typed code
+
+### Prompts
+
+1. The `/implement` skill, given `buff-shop phase 10`.
+2. A list of extra requirements to fold in before building: rate limiting of
+   failed pickup lookups and confirms; staff checks and CSRF on both
+   endpoints on their own; the fixed demo code kept out of production; the
+   status UPDATE and history row in one transaction; tests that handover,
+   duplicate and concurrent confirms, and refused cancels never change stock;
+   no pickup code in logs, request-body logging, exception reports, analytics
+   or URLs; length and character checks before any lookup; one normalised
+   code identifying one order, with ambiguous matches failing safe; keyboard,
+   screen-reader, focus and no-JavaScript tests; an idempotent seed; and an
+   order changing between the preview and Confirm Handover. "Other than that
+   proceed to the first test only stopping at red."
+3. Approved TDD test 1 and the revised design with its migration, adding:
+   check quantities and the total to collect in test 1; concurrency-safe rate
+   limiting with a regression test; a unique constraint as well as the format
+   rule; inspect existing codes before migrating and never regenerate them;
+   cleanup of expired failure rows; a raw input length cap; no single
+   misconfigured flag enabling the demo code; the pause ending on its own;
+   malformed input unable to get round the pause; and documented operational
+   requirements for proxies, monitoring and error reporting. "Make the test
+   pass and move to the next red phase."
+4. Approved TDD test 2 with four changes: new wording for the malformed-code
+   message (and a check that its example ABC-234 is a valid code); rejected
+   codes never show the customer, items, total or Confirm Handover; the
+   migration pre-check also catches duplicate codes and reports order numbers
+   only; every rejection tested as both a plain POST and htmx. Then standing
+   approval for the remaining RED → GREEN → REFACTOR cycles and the rest of
+   the phase, stopping only for a major architectural change, a destructive
+   migration, an unresolved security hole, a PRD conflict or a change to
+   approved behaviour, and a full completion report at the end.
+
+### Summary
+
+- **Outcome:** staff hand orders over at `/dashboard/pickup/`. Typing a code
+  (any case, with or without the hyphen) shows a Ready order's customer,
+  "quantity × item" lines and "Total to collect", with Confirm Handover;
+  every other code gets an exact reason (not valid, not found, already used,
+  cancelled, not ready yet). Confirm Handover checks the code again and is
+  the only way to Picked Up: one conditional UPDATE and one history row in
+  one transaction, no stock change. After 10 failed checks or confirms in 15
+  minutes a staff member is paused, even for correct codes, until the window
+  passes. Codes stay out of URLs, logs and exception reports. Works with and
+  without JavaScript. `seed_demo` adds a Picked Up order and gives Sam's Ready
+  order the documented code `K7F-29Q` in development only. 796 tests pass
+  (675 before the new tests), 99% coverage; `ruff check` and `ruff format
+  --check` are clean. All 7 acceptance criteria ticked. Not committed when
+  this entry was written.
+- **Changes:**
+  - `orders/codes.py`: `normalize_pickup_code()`, `is_valid_pickup_code()`,
+    `MAX_TYPED_PICKUP_CODE_LENGTH` (20).
+  - `orders/services.py`: `check_pickup_code()`, `confirm_handover()`,
+    `PickupCheck`/`PickupOutcome`/`HandoverRefused`, the per-staff pause
+    (`PICKUP_FAILURE_LIMIT`, `PICKUP_FAILURE_WINDOW`) with expired-row
+    cleanup, the ambiguity guard; `change_status()`'s UPDATE and history
+    insert moved into `_apply_status_change()`, shared with the handover.
+  - `orders/models.py`, `orders/migrations/0003_pickup_verification.py`:
+    `PickupFailure` (staff member and time, never the code) and the
+    `orders_order_pickup_code_normalised` constraint, after a pre-check that
+    stops the migration with order numbers (never codes) if any existing code
+    breaks the format or clashes once normalised. The dev database had no
+    orders, so nothing conflicted.
+  - `config/error_reports.py` (new), `config/settings/base.py`: an exception
+    reporter filter that masks the posted code in every traceback frame and
+    hides `*PICKUP_CODE*` settings.
+  - `dashboard/views.py`, `forms.py`, `urls.py`: `PickupView`,
+    `PickupConfirmView`, `PickupCodeForm`; `never_cache` and
+    `sensitive_post_parameters("code")`; 429 without JS when paused.
+  - Templates: `dashboard/pickup.html`, `_pickup_result.html` (new; a polite
+    live region, a focusable heading in every state, focus and clearing after
+    a swap); "Pickup" in the menu, a home card, a link in the Ready order
+    note.
+  - `config/settings/dev.py`: `DEMO_PICKUP_CODE`. `prod.py`: docstring
+    pointer to the operational requirements.
+  - `demo/seed.py`, `seed_demo.py`: Jordan's order handed over through
+    `confirm_handover()`; `demo_pickup_code()` requires `ALLOW_DEMO_SEED`,
+    `DEBUG` and `DEMO_PICKUP_CODE` together; the command names the order with
+    the known code, never the code. Ran twice on the dev database: the second
+    run created nothing.
+  - `tailwind/source.css`: also scans `dashboard/` (the form widget's
+    classes); `static/css/site.css` rebuilt.
+  - Tests (new): `dashboard/tests/test_pickup_rules.py` (TDD),
+    `test_pickup.py`; `orders/tests/test_handover.py`,
+    `test_pickup_rate_limit.py`, `test_pickup_concurrency.py`,
+    `test_pickup_codes.py`; `config/tests/test_error_reports.py`. Updated:
+    `dashboard/tests/routes.py`, `test_orders.py`, `demo/tests/test_seed_demo.py`,
+    `config/tests/test_settings.py`.
+  - Docs: `business-rules.md` (pickup rules and "Keeping pickup codes
+    private", including what a deployment's proxy, monitoring and error
+    tracker must do), `architecture.md`, `frontend.md`, `testing.md`,
+    `workflow.md`, `CLAUDE.md`; plan ticked.
+- **TDD:** (1) a typed code in three forms matches a Ready order, showing the
+  customer, item quantities and total, plain and htmx; (2) six rejections
+  with their exact messages, never showing the customer, items, total or
+  Confirm Handover, plain and htmx; (3) Confirm Handover twice records one
+  pickup, the second says "already used", and stock is untouched. Each was
+  seen failing on an assertion first.
+- **Decisions:** the code is only ever POSTed (keeps it out of request logs
+  and browser history); Confirm Handover re-sends and re-checks the code
+  rather than trusting an order number; every non-Ready result counts towards
+  the pause, a blank field doesn't; paused attempts aren't counted so the
+  pause can't become permanent; the pause is per staff member; failures
+  expire at exactly 15 minutes; an ambiguous match gets its own "Can't be
+  used" outcome and an error log; the history reason is "Pickup code checked
+  at handover"; the Jordan order uses the handbook and a T-shirt.
+- **Deviations:** the user added the extra requirements in prompts 2–4
+  (rate limiting, extra constraints, privacy hardening, the documented ops
+  requirements, the new malformed message, plain + htmx for every rejection)
+  and gave standing approval after rule 2 instead of stopping per test.
+- **Sideways:**
+  - The test helper didn't decode HTML entities, so "can't" failed to match
+    `can&#x27;t`; fixed in the helper.
+  - Expiring failures with `<` kept a pause alive at exactly 15 minutes; the
+    resume test caught it, switched to `<=`.
+  - The first naive-race check failed for the wrong reason (ABC-240/241
+    contain 0 and 1, so were invalid, not wrong); the test now uses only
+    alphabet characters, and the naive version fails for the right reason.
+  - Planning the exception-report test showed Django's `sensitive_variables`
+    doesn't cover deeper frames (e.g. `QuerySet.filter(pickup_code=…)`) or
+    the dev `DEMO_PICKUP_CODE` setting; added the project filter, checked to
+    leak with Django's default filter and not with ours.
+  - With JavaScript on, a blank code swapped in an empty result; a weak test
+    (`or htmx`) had hidden it. The partial now shows form errors, and the
+    test checks both paths.
+  - Tests quoting the code in source failed because reports quote source
+    lines; the test builds the value at runtime.
+  - Tailwind didn't scan `dashboard/`, so the field's `font-mono` and
+    `tracking-widest` were missing from the CSS; added the source.
+  - Seed tests expected Lab Safety Goggles to have no checkouts (Alex's cart),
+    so Jordan's handed-over order uses other products.
+
 ## 2026-11-30 — Buff Shop: Phase 9/18, Staff order history and Ready email
 
 ### Prompts

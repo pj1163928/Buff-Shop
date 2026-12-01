@@ -48,6 +48,12 @@ class Command(BaseCommand):
             )
             for number, status in report.orders_placed:
                 self.stdout.write(f"  {number}  {status}")
+            if report.known_code_order:
+                # Never the code itself: it is documented in docs/workflow.md.
+                self.stdout.write(
+                    f"  {report.known_code_order} uses the documented demo pickup code "
+                    "(see docs/workflow.md)."
+                )
         else:
             self.stdout.write(
                 "Orders: none created (the demo customers already have orders "

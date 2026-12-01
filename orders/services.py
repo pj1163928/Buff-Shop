@@ -1,15 +1,23 @@
 """Order workflows.
 
 * ``place_order()`` turns a customer's cart into an order. It is the only way in.
-* ``change_status()`` moves an order to another status. It is the only way to.
+* ``change_status()`` moves an order to another status. It is the only way to,
+  except for Picked Up.
+* ``check_pickup_code()`` and ``confirm_handover()`` are pickup verification:
+  ``confirm_handover()`` is the only way an order reaches Picked Up.
 """
 
+import logging
 import uuid
 from dataclasses import dataclass
+from datetime import timedelta
+from enum import StrEnum
 from functools import partial
+from math import ceil
 
 from django.db import transaction
 from django.utils import timezone
+from django.views.decorators.debug import sensitive_variables
 
 from accounts.models import User
 from cart.models import CartLine
@@ -26,9 +34,12 @@ from .models import (
     OrderNumberSequence,
     OrderStatus,
     OrderStatusChange,
+    PickupFailure,
     format_order_number,
 )
 from .transitions import Actor, is_allowed
+
+logger = logging.getLogger(__name__)
 
 # A collision is about a one-in-a-million event while there are a thousand
 # orders, so a handful of draws is plenty; running out means something is broken.
@@ -278,6 +289,27 @@ def change_status(
             fields |= {"cancellation_source": CancellationSource.STORE}
             fields |= {"cancellation_reason": reason}
 
+    return _apply_status_change(
+        order, old_status, new_status, user=user, reason=reason, fields=fields
+    )
+
+
+def _apply_status_change(
+    order: Order,
+    old_status: OrderStatus,
+    new_status: OrderStatus,
+    *,
+    user: User,
+    reason: str,
+    fields: dict,
+) -> OrderStatusChange:
+    """Write an already-checked move: the conditional UPDATE and its history row, together.
+
+    Shared by ``change_status()`` and ``confirm_handover()``, which decide
+    whether the move is allowed. Its own ``atomic()`` (a savepoint inside a
+    caller's transaction) means the status UPDATE, the history row and any
+    stock restore are saved together or not at all.
+    """
     with transaction.atomic():
         # The conditional UPDATE: it applies only if the order is still in the
         # status the caller saw, so two people acting at once can't both succeed.
@@ -309,3 +341,292 @@ def change_status(
     for name, value in fields.items():
         setattr(order, name, value)
     return change
+
+
+# --- Pickup verification (FR-A2) -----------------------------------------------------
+# The pickup code works like a password: it is never logged, never put in a
+# URL, and hidden from exception reports (sensitive_variables). Log lines name
+# the order number and the staff member's id, nothing else.
+
+# Brute-force protection: this many failed checks or confirms by one staff
+# member within the window pause their pickup checks until enough of those
+# failures are older than the window. Paused attempts aren't counted, so the
+# pause always ends on its own.
+PICKUP_FAILURE_LIMIT = 10
+PICKUP_FAILURE_WINDOW = timedelta(minutes=15)
+
+# The history reason for a handover. It never contains the code.
+PICKUP_HANDOVER_REASON = "Pickup code checked at handover"
+
+
+class PickupOutcome(StrEnum):
+    """What checking a typed pickup code found."""
+
+    READY = "ready"  # matches an order that can be handed over now
+    INVALID = "invalid"  # can't be a pickup code at all: refused before any lookup
+    NOT_FOUND = "not_found"
+    ALREADY_USED = "already_used"
+    CANCELLED = "cancelled"
+    NOT_READY = "not_ready"
+    AMBIGUOUS = "ambiguous"  # matched more than one order: refused, never guessed
+    RATE_LIMITED = "rate_limited"  # too many failures: nothing was looked up
+
+
+# What staff are told, by outcome. Every rejection names the order at most by
+# its number: never the customer, the items or the total.
+_PICKUP_HEADINGS = {
+    PickupOutcome.READY: "Ready to hand over",
+    PickupOutcome.INVALID: "Not a valid pickup code",
+    PickupOutcome.NOT_FOUND: "Not found",
+    PickupOutcome.ALREADY_USED: "Already used",
+    PickupOutcome.CANCELLED: "Cancelled",
+    PickupOutcome.NOT_READY: "Not ready yet",
+    PickupOutcome.AMBIGUOUS: "Can't be used",
+    PickupOutcome.RATE_LIMITED: "Too many codes that didn't work",
+}
+
+
+@dataclass(frozen=True)
+class PickupCheck:
+    """The result of checking a typed code: the outcome, and the order it matched, if any.
+
+    ``order`` is set for every outcome that matched exactly one order; only
+    ``READY`` lets the page show the customer and items. ``retry_after`` is
+    set when ``RATE_LIMITED``.
+    """
+
+    outcome: PickupOutcome
+    order: Order | None = None
+    retry_after: timedelta | None = None
+
+    @property
+    def ok(self) -> bool:
+        """Whether the order can be handed over now."""
+        return self.outcome == PickupOutcome.READY
+
+    @property
+    def heading(self) -> str:
+        return _PICKUP_HEADINGS[self.outcome]
+
+    @property
+    def retry_minutes(self) -> int:
+        """Whole minutes until checks resume, rounded up (at least 1)."""
+        seconds = self.retry_after.total_seconds() if self.retry_after else 0
+        return max(1, ceil(seconds / 60))
+
+    @property
+    def detail(self) -> str:
+        """The sentence after the heading. Never contains the pickup code."""
+        order = self.order
+        match self.outcome:
+            case PickupOutcome.READY:
+                return f"Order {order} can be handed over."
+            case PickupOutcome.INVALID:
+                return (
+                    "Codes contain 6 characters using permitted letters and digits 2–9. "
+                    "The letters I and O are not used. Example: ABC-234."
+                )
+            case PickupOutcome.NOT_FOUND:
+                return "No order has this pickup code. Check it with the customer and try again."
+            case PickupOutcome.ALREADY_USED:
+                return (
+                    f"Order {order} has already been picked up, so this code can't be used again."
+                )
+            case PickupOutcome.CANCELLED:
+                return f"Order {order} was cancelled, so its pickup code no longer works."
+            case PickupOutcome.NOT_READY:
+                return (
+                    f"Order {order} is {order.get_status_display()}. "
+                    "It can be handed over once it is Ready for Pick Up."
+                )
+            case PickupOutcome.AMBIGUOUS:
+                return (
+                    "This code matches more than one order, so nothing can be handed over "
+                    "with it. Ask the shop owner to check the orders."
+                )
+            case PickupOutcome.RATE_LIMITED:
+                minutes = self.retry_minutes
+                return (
+                    "To protect customers' orders from guessing, pickup checks are paused "
+                    f"for you for {minutes} more minute{'s' if minutes != 1 else ''}. "
+                    "Nothing was checked."
+                )
+
+    @property
+    def message(self) -> str:
+        """Heading and detail together, e.g. for a flash message."""
+        return f"{self.heading}. {self.detail}"
+
+
+_OUTCOME_BY_STATUS = {
+    OrderStatus.READY: PickupOutcome.READY,
+    OrderStatus.PICKED_UP: PickupOutcome.ALREADY_USED,
+    OrderStatus.CANCELLED: PickupOutcome.CANCELLED,
+    OrderStatus.PLACED: PickupOutcome.NOT_READY,
+    OrderStatus.PREPARING: PickupOutcome.NOT_READY,
+}
+
+
+class HandoverRefused(Exception):
+    """Confirm Handover was refused. ``check`` says why; nothing changed."""
+
+    def __init__(self, check: PickupCheck):
+        self.check = check
+        super().__init__(check.message)
+
+
+@sensitive_variables("code")
+def _orders_with_pickup_code(code: str) -> list[Order]:
+    """At most two orders with exactly this (normalised) code: two means something is wrong."""
+    return list(Order.objects.filter(pickup_code=code).select_related("user")[:2])
+
+
+@sensitive_variables("typed", "code")
+def _look_up(typed: str) -> PickupCheck:
+    """Validate a typed code, then find its order. Read-only.
+
+    The raw input's length is checked before it is normalised, and the
+    normalised code's length and characters before the database is asked.
+    """
+    if len(typed) > codes.MAX_TYPED_PICKUP_CODE_LENGTH:
+        return PickupCheck(PickupOutcome.INVALID)
+    code = codes.normalize_pickup_code(typed)
+    if not codes.is_valid_pickup_code(code):
+        return PickupCheck(PickupOutcome.INVALID)
+    matches = _orders_with_pickup_code(code)
+    if not matches:
+        return PickupCheck(PickupOutcome.NOT_FOUND)
+    if len(matches) > 1:
+        # Impossible while the unique and format constraints hold. Fail safe:
+        # hand nothing over, and tell someone (order numbers only, never the code).
+        logger.error(
+            "A pickup code matched more than one order (%s); nothing was handed over.",
+            ", ".join(o.order_number for o in matches),
+        )
+        return PickupCheck(PickupOutcome.AMBIGUOUS)
+    order = matches[0]
+    return PickupCheck(_OUTCOME_BY_STATUS[OrderStatus(order.status)], order)
+
+
+def _pause_check(user: User, now) -> PickupCheck | None:
+    """Delete expired failures, then a RATE_LIMITED check if ``user`` is paused, else None.
+
+    Call it inside a transaction (IMMEDIATE: SQLite's write lock), so the
+    count and the failure recorded after it can't interleave with another
+    request's: simultaneous attempts can't get past the limit together.
+    """
+    # Retention: a failure as old as the window has expired; it is never needed again.
+    PickupFailure.objects.filter(failed_at__lte=now - PICKUP_FAILURE_WINDOW).delete()
+    recent = list(
+        PickupFailure.objects.filter(user=user)
+        .order_by("failed_at")
+        .values_list("failed_at", flat=True)
+    )
+    if len(recent) < PICKUP_FAILURE_LIMIT:
+        return None
+    # Checks resume when enough failures have aged out to drop below the limit.
+    frees_up_at = recent[len(recent) - PICKUP_FAILURE_LIMIT] + PICKUP_FAILURE_WINDOW
+    return PickupCheck(PickupOutcome.RATE_LIMITED, retry_after=frees_up_at - now)
+
+
+def _record_failure(user: User, now) -> None:
+    PickupFailure.objects.create(user=user, failed_at=now)
+    count = PickupFailure.objects.filter(user=user).count()
+    if count == PICKUP_FAILURE_LIMIT:
+        logger.warning(
+            "Pickup checks paused for staff user %s after %s failed codes in %s minutes.",
+            user.pk,
+            count,
+            int(PICKUP_FAILURE_WINDOW.total_seconds() // 60),
+        )
+
+
+def _check_staff(user: User) -> None:
+    if not (user.is_active and user.is_staff):
+        raise TransitionRefused("Only active staff can check pickup codes.")
+
+
+@sensitive_variables("typed")
+def check_pickup_code(typed: str, *, user: User) -> PickupCheck:
+    """Check a code typed (or scanned) at the counter. It never changes an order.
+
+    Case, spaces and the hyphen are ignored. Input that can't be a pickup
+    code (too long, wrong length, a character not in the alphabet) is refused
+    before any order is looked up. A code matches only the one order that has
+    it, and is accepted only while that order is Ready for Pick Up.
+
+    Every result other than ``READY`` is a failure for ``user``: after
+    ``PICKUP_FAILURE_LIMIT`` of them within ``PICKUP_FAILURE_WINDOW``, every
+    check returns ``RATE_LIMITED`` (and looks nothing up) until enough of them
+    are older than the window.
+
+    Args:
+        typed: the code as staff entered it, e.g. `` k7f-29q ``.
+        user: the staff member checking it.
+
+    Returns:
+        A ``PickupCheck``: ``ok`` with the order if it can be handed over.
+
+    Raises:
+        TransitionRefused: ``user`` isn't active staff.
+    """
+    _check_staff(user)
+    with transaction.atomic():
+        now = timezone.now()
+        paused = _pause_check(user, now)
+        if paused:
+            return paused
+        check = _look_up(typed)
+        if not check.ok:
+            _record_failure(user, now)
+    return check
+
+
+@sensitive_variables("typed")
+def confirm_handover(typed: str, *, user: User) -> OrderStatusChange:
+    """Confirm Handover: check the code again, then move its order Ready → Picked Up.
+
+    The only way an order reaches Picked Up. All in one transaction (which
+    holds SQLite's write lock in IMMEDIATE mode): the same checks and pause as
+    ``check_pickup_code()``, then the conditional UPDATE "Picked Up WHERE
+    status is Ready" and exactly one history row naming ``user``, saved
+    together or not at all. Stock is never touched: the units left the shelf
+    at checkout. A second confirm, or a race lost to another staff member,
+    is refused as "already used".
+
+    Args:
+        typed: the code as staff entered it, sent again with Confirm Handover.
+        user: the staff member handing the order over.
+
+    Returns:
+        The new ``OrderStatusChange`` (Ready → Picked Up).
+
+    Raises:
+        HandoverRefused: the code doesn't match a Ready order now, or ``user``
+            is paused. ``.check`` says why. Nothing changed (the failure is
+            counted).
+        TransitionRefused: ``user`` isn't active staff.
+    """
+    _check_staff(user)
+    with transaction.atomic():
+        now = timezone.now()
+        check = _pause_check(user, now) or _look_up(typed)
+        if check.ok:
+            if not is_allowed(OrderStatus.READY, OrderStatus.PICKED_UP, Actor.PICKUP):
+                raise TransitionRefused("The transition table doesn't allow handover.")
+            try:
+                return _apply_status_change(
+                    check.order,
+                    OrderStatus.READY,
+                    OrderStatus.PICKED_UP,
+                    user=user,
+                    reason=PICKUP_HANDOVER_REASON,
+                    fields={"status": OrderStatus.PICKED_UP},
+                )
+            except StaleStatus as stale:
+                # The order moved between the lookup and the UPDATE.
+                check = PickupCheck(_OUTCOME_BY_STATUS[stale.current], check.order)
+        if check.outcome != PickupOutcome.RATE_LIMITED:
+            _record_failure(user, now)
+    # Raised after the transaction is saved, so the failure still counts.
+    raise HandoverRefused(check)
