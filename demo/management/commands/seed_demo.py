@@ -1,7 +1,13 @@
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
-from demo.seed import CART_EMAIL, DISABLED_DEMO_EMAIL, LOCKOUT_DEMO_EMAIL, seed_demo
+from demo.seed import (
+    CART_EMAIL,
+    DISABLED_DEMO_EMAIL,
+    LOCKOUT_DEMO_EMAIL,
+    STAFF_EMAIL,
+    seed_demo,
+)
 
 
 class Command(BaseCommand):
@@ -78,5 +84,10 @@ class Command(BaseCommand):
         self.stdout.write(
             f"Lockout and password-reset demos: use {LOCKOUT_DEMO_EMAIL} "
             "(running seed_demo again unlocks it and restores its demo password)."
+        )
+        self.stdout.write(
+            f"Alert pop-up demo: {STAFF_EMAIL}'s dismissal and snooze "
+            + ("were cleared" if report.alert_reset else "are clear")
+            + ", so the dashboard pop-up shows new orders and low stock straight away."
         )
         self.stdout.write(self.style.SUCCESS("Demo data is ready."))

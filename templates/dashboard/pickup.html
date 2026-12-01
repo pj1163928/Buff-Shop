@@ -1,14 +1,21 @@
 {% extends "dashboard/base.html" %}
+{% load static %}
 {% block title %}Pickup · Dashboard{% endblock %}
+{% block scripts %}
+{# Only this page loads the camera scanner. @zxing/browser 0.2.1 (MIT; it bundles @zxing/library, Apache-2.0), served from this site (no CDN), checked against npm's published hash. Licences in static/vendor/zxing/. #}
+<script src="{% static 'vendor/zxing/zxing-browser-0.2.1.min.js' %}" integrity="sha384-HRtzk9lZgkbSgvUyQrnfC/GxiXZgwaNyD7hC9wcXlsBpDhkS80ISl73juef2FRuf" defer></script>
+<script src="{% static 'js/pickup-scanner.js' %}" defer></script>
+{% endblock %}
 {% block dashboard_content %}
 {% comment %}
 Handover at the counter. The code is always POSTed (never in a URL). The form
 works without JavaScript; hx-post only upgrades it to swap the result region.
 {% endcomment %}
 <h1 id="pickup-heading" class="text-3xl uppercase sm:text-4xl">Pickup</h1>
-<p class="mt-2 max-w-2xl text-lg">Type the code the customer shows you. An order is handed over only when its code matches and it is Ready for Pick Up.</p>
+<p class="mt-2 max-w-2xl text-lg">Type or scan the code the customer shows you. An order is handed over only when its code matches and it is Ready for Pick Up.</p>
 
 <div class="mt-6 grid grid-cols-1 gap-6 xl:grid-cols-[22rem_1fr]">
+  <div class="flex flex-col gap-6">
   <section class="card h-fit" aria-labelledby="code-heading">
     <h2 id="code-heading" class="mb-3 flex items-center gap-2 text-xl">{% include "icons/qrcode.svg" with class="h-5 w-5" %} Check a code</h2>
     <form method="post" action="{% url 'dashboard:pickup' %}" id="pickup-form" novalidate
@@ -19,6 +26,21 @@ works without JavaScript; hx-post only upgrades it to swap the result region.
       <button type="submit" class="btn-primary w-full" id="check-button">Check code</button>
     </form>
   </section>
+
+  {% comment %}
+  The camera scanner (static/js/pickup-scanner.js). Hidden until that script
+  runs, so without JavaScript only the typed form shows. A scan fills the code
+  box above and submits that same form. #scanner-status says what the camera
+  is doing, or why it can't be used.
+  {% endcomment %}
+  <section class="card h-fit" id="scanner" aria-labelledby="scanner-heading" hidden>
+    <h2 id="scanner-heading" class="mb-3 flex items-center gap-2 text-xl">{% include "icons/camera.svg" with class="h-5 w-5" %} Scan with camera</h2>
+    <video id="scanner-video" class="mb-3 aspect-[4/3] w-full rounded bg-charcoal object-cover" aria-label="Camera preview" muted playsinline autoplay hidden></video>
+    <button type="button" class="btn-outline w-full aria-disabled:cursor-wait aria-disabled:opacity-75" id="scanner-start">{% include "icons/camera.svg" %} Start camera</button>
+    <button type="button" class="btn-outline w-full" id="scanner-stop" hidden>{% include "icons/video-slash.svg" %} Stop camera</button>
+    <p id="scanner-status" role="status" class="help-text mt-3"></p>
+  </section>
+  </div>
 
   {% comment %}
   A polite live region that stays in the page; htmx swaps only its inside, so

@@ -53,4 +53,8 @@ urlpatterns = [
         views.CustomerEnableView.as_view(),
         name="customer_enable",
     ),
+    path("alerts/", views.AlertPollView.as_view(), name="alerts"),
+    path("alerts/dismiss/", views.AlertDismissView.as_view(), name="alerts_dismiss"),
+    path("alerts/snooze/", views.AlertSnoozeView.as_view(), name="alerts_snooze"),
+    path("alerts/resume/", views.AlertResumeView.as_view(), name="alerts_resume"),
 ]

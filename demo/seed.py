@@ -64,6 +64,10 @@ Safe to run repeatedly. What a second run does:
   attempts) is cleared, so the lockout demo can be run again straight away.
   Jordan (``LOCKOUT_DEMO_EMAIL``) is the customer for the lockout and
   password-reset demos; a rerun also puts Jordan's demo password back.
+* **Alert pop-up:** every run clears the demo staff account's dismissal and
+  snooze of the dashboard alert pop-up (its ``AlertState`` row), so the pop-up
+  ("2 new orders · N low stock") shows straight away and its demo can be run
+  again. Nobody else's alert state is touched.
 * Nothing else in the database is touched.
 """
 
@@ -83,6 +87,7 @@ from accounts.models import User
 from accounts.services import disable_customer, enable_customer
 from cart.models import Cart, CartLine
 from catalog.models import Category, Product
+from dashboard.models import AlertState
 from orders.codes import is_valid_pickup_code
 from orders.models import Order, OrderStatus
 from orders.services import (
@@ -486,6 +491,8 @@ class SeedReport:
     lockouts_cleared: list[str] = field(default_factory=list)
     # Demo customers disabled or enabled by this run, in words.
     account_status_changes: list[str] = field(default_factory=list)
+    # Whether this run cleared the demo staff account's alert dismissal or snooze.
+    alert_reset: bool = False
 
 
 def _still_has_demo_password(user: User, account: DemoAccount) -> bool:
@@ -699,6 +706,7 @@ def seed_demo() -> SeedReport:
             if clear_lockout(account.email):
                 report.lockouts_cleared.append(account.email)
         staff = User.objects.get(email=STAFF_EMAIL)
+        report.alert_reset = AlertState.objects.filter(user=staff).delete()[0] > 0
         for account in DEMO_ACCOUNTS:
             if changed := _seed_account_status(account, staff):
                 report.account_status_changes.append(changed)

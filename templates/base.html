@@ -10,6 +10,8 @@
   <link rel="stylesheet" href="{% static 'css/site.css' %}">
   {# htmx 2.0.11, served from this site (no CDN). Checked against npm's published hash; 0BSD licence in static/vendor/htmx/LICENSE. #}
   <script src="{% static 'vendor/htmx/htmx-2.0.11.min.js' %}" integrity="sha384-2OatzQy1H+Zd/IIrjr1TcuDGqLXeHhbooAyJY1KdQMKnr4LZ22k31GBLdYKHmVjg" defer></script>
+  {# Scripts only one page needs (the pickup page's camera scanner). #}
+  {% block scripts %}{% endblock %}
 </head>
 {# Every htmx request sends the CSRF token. Forms also carry the csrf_token tag, so they work without JavaScript. #}
 <body class="flex min-h-screen flex-col" hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>

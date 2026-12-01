@@ -1,0 +1,6 @@
+{% comment %}
+htmx response for the alert pop-up (poll or button). The main part replaces
+the inside of #staff-alert; the out-of-band part updates the live region.
+{% endcomment %}
+{% include "dashboard/_alert.html" %}
+<div id="staff-alert-status" hx-swap-oob="innerHTML">{% include "dashboard/_alert_status.html" %}</div>

@@ -1,12 +1,17 @@
+from datetime import time as datetime_time
+from urllib.parse import urlsplit
+
 from django.contrib import messages
 from django.core.paginator import Paginator
 from django.db.models import Count, Q, Sum
-from django.http import HttpResponseBadRequest
+from django.http import HttpResponse, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect
 from django.template.defaultfilters import pluralize
 from django.template.response import TemplateResponse
 from django.urls import reverse
+from django.utils.dateformat import format as date_format
 from django.utils.decorators import method_decorator
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views import View
 from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
@@ -29,6 +34,7 @@ from orders.services import (
 from orders.transitions import Actor, is_allowed, next_step, previous_step
 from stock.services import DuplicateSubmission, InsufficientStock, change_stock
 
+from . import alerts
 from .access import StaffRequiredMixin
 from .forms import (
     STOCK_FORMS,
@@ -514,6 +520,139 @@ class PickupConfirmView(StaffRequiredMixin, PickupResultMixin, View):
             return TemplateResponse(request, self.partial_template_name, context)
         messages.success(request, message)
         return redirect("dashboard:pickup")
+
+
+# --- Alert pop-up ------------------------------------------------------------------------
+
+
+def alert_next(request) -> str:
+    """The dashboard page the pop-up is on, for its no-JavaScript forms to return to.
+
+    An htmx request comes from the pop-up itself, so its page is htmx's
+    ``HX-Current-URL``. Only a dashboard path on this site is used.
+    """
+    url = request.get_full_path()
+    if is_htmx(request):
+        current = urlsplit(request.headers.get("HX-Current-URL", ""))
+        url = current.path + (f"?{current.query}" if current.query else "")
+    return safe_dashboard_url(request, url)
+
+
+def safe_dashboard_url(request, url: str) -> str:
+    """``url`` if it is a dashboard path on this site, else the dashboard home."""
+    allowed = url_has_allowed_host_and_scheme(
+        url, allowed_hosts={request.get_host()}, require_https=request.is_secure()
+    )
+    if allowed and url.startswith("/dashboard/"):
+        return url
+    return reverse("dashboard:home")
+
+
+def alert_context(request, *, note: str = "", error: bool = False) -> dict:
+    """What ``dashboard/_alert.html`` needs for the logged-in staff member.
+
+    ``note`` is the result of a button press, announced by the live region
+    (and shown when it is an ``error``, or when the pop-up is now hidden).
+    """
+    alert = alerts.alert_for(request.user)
+    return {
+        "alert": alert,
+        "snapshot": alerts.sign_snapshot(request.user, alert),
+        "alert_next": alert_next(request),
+        "alert_note": note,
+        "alert_error": error,
+        "alert_snooze_label": snooze_label(alert.snoozed_until) if alert.snoozed_until else "",
+        "alert_poll_seconds": alerts.POLL_SECONDS,
+    }
+
+
+@method_decorator(never_cache, name="dispatch")
+class AlertPollView(StaffRequiredMixin, View):
+    """GET only. The pop-up's 30-second poll (htmx).
+
+    ``shown`` is the signed snapshot of what the page shows now. If nothing
+    has changed, the answer is 204 No Content, which htmx doesn't swap, so a
+    screen reader isn't told the same thing every 30 seconds.
+    """
+
+    http_method_names = ["get"]
+
+    def get(self, request, *args, **kwargs):
+        context = alert_context(request)
+        shown = alerts.read_snapshot(request.user, request.GET.get("shown", ""))
+        if shown is not None and shown == alerts.read_snapshot(request.user, context["snapshot"]):
+            return HttpResponse(status=204)
+        return TemplateResponse(request, "dashboard/_alert_update.html", context)
+
+
+class AlertActionView(StaffRequiredMixin, View):
+    """POST only. One choice about the pop-up (dismiss, snooze, resume).
+
+    htmx gets the updated pop-up. Without JavaScript, a redirect back to the
+    dashboard page the form was on, with a message.
+    """
+
+    http_method_names = ["post"]
+
+    def act(self, request) -> tuple[str, bool]:
+        """Make the change; return the message and whether it worked."""
+        raise NotImplementedError
+
+    def post(self, request, *args, **kwargs):
+        message, ok = self.act(request)
+        if is_htmx(request):
+            context = alert_context(request, note=message, error=not ok)
+            return TemplateResponse(request, "dashboard/_alert_update.html", context)
+        (messages.success if ok else messages.error)(request, message)
+        return redirect(safe_dashboard_url(request, request.POST.get("next", "")))
+
+
+ALERT_CHANGED = "The alert had changed, so it wasn't dismissed. Check it and try again."
+
+
+class AlertDismissView(AlertActionView):
+    """Dismiss the pop-up, remembering the counts it showed (from its signed snapshot)."""
+
+    def act(self, request):
+        shown = alerts.shown_counts(request.user, request.POST.get("shown", ""))
+        if shown is None:
+            return ALERT_CHANGED, False
+        alerts.dismiss(request.user, shown)
+        return (
+            "Alert dismissed. It comes back at once if there are more new orders or "
+            "low-stock products, or in 15 minutes if they are still waiting.",
+            True,
+        )
+
+
+def snooze_label(until) -> str:
+    """ "midnight" or "4:15 PM", in the shop's time zone."""
+    local = until.astimezone(alerts.shop_timezone())
+    return "midnight" if local.time() == datetime_time.min else date_format(local, "g:i A")
+
+
+class AlertSnoozeView(AlertActionView):
+    """Snooze the pop-up for 1 hour or until the end of the day (``length``)."""
+
+    def act(self, request):
+        try:
+            length = alerts.SnoozeLength(request.POST.get("length", ""))
+        except ValueError:
+            return "Choose how long to snooze the alerts for.", False
+        until = alerts.snooze(request.user, length)
+        return (
+            f"Alerts snoozed until {snooze_label(until)}. The Orders count and "
+            "Low Stock badges still show.",
+            True,
+        )
+
+
+class AlertResumeView(AlertActionView):
+    """End a snooze now."""
+
+    def act(self, request):
+        alerts.resume(request.user)
+        return "Alerts are back on.", True
 
 
 # --- Customer accounts -----------------------------------------------------------------

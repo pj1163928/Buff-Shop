@@ -27,6 +27,124 @@ Each entry has this shape:
     - **Outcome:** what was built and what was kept
     - **Deviations:** recommendations overridden, follow-up questions asked
     - **Sideways:** failures, wrong turns, and how they were caught
+## 2026-12-01 — Buff Shop: Phase 15/18, Staff operations: camera scanner and alert pop-up
+
+### Prompts
+
+1. The `/implement` skill, given `buff-shop phase 15`.
+2. "yes, go ahead with the Resume alerts button also include the following:"
+   followed by a pasted list of required additions:
+   1. Camera scanner: keep permission only after Start camera, the camera
+      stopping on Stop or navigation, a scan filling the existing field and
+      submitting the existing form, every scanned code going through
+      `check_pickup_code()`, and camera failures never blocking typed pickup.
+      Also prevent duplicate submissions from repeated detections by pausing
+      scanning until the submission completes, and verify that the bundled
+      library and both licences are in the repository, with a hash test on
+      the exact committed file.
+   2. Alert state: one `AlertState` per staff account with a database
+      uniqueness constraint; state isolated per staff member; updates safe
+      when two dashboard requests arrive at once; timezone-aware timestamps
+      and `zoneinfo` America/Chicago for end of day; a snooze winning over
+      rising counts until it expires; dismissing never affecting the real
+      counts or "Orders (N)". The dismissed counts must be the counts
+      actually displayed, not a fresh count, and the displayed-count snapshot
+      should be signed so it can't be casually manipulated.
+   3. Accessibility: the in-flow design and no-JavaScript support approved.
+      Also: no repeated announcement of unchanged information; dismiss,
+      snooze and resume keyboard accessible; appropriate live-region
+      semantics; a test that the 204 response leaves the existing content
+      untouched; the alert buttons working without htmx or JavaScript.
+3. "Looks good make it pass and move to next red phase" (TDD cycle 1 approved).
+4. "Looks good move to next red phase" (TDD cycle 2 approved).
+5. "Looks good make it pass and move to next red test" (TDD cycle 3 approved).
+
+### Summary
+
+- **Outcome:** Phase 15 built. A camera QR scanner on `/dashboard/pickup/`
+  that only fills and submits the existing typed-code form, and a per-staff
+  alert pop-up on every dashboard page ("Needs attention: 3 new orders · 2
+  low stock") polled every 30 s, with Dismiss, Snooze 1 hour, Snooze until
+  end of day and Resume alerts. 1204 tests pass (99% line
+  coverage); `ruff check` and
+  `ruff format --check` clean. `seed_demo` was run twice on a throwaway
+  database: idempotent.
+- **Changes:**
+  - `dashboard/models.py`, `dashboard/migrations/0001_alert_state.py` —
+    `AlertState`, the dashboard app's first model: one row per staff member
+    (unique one-to-one), snoozed until, dismissed at, and the dismissed counts.
+  - `dashboard/alerts.py` — the alert rules: `current_counts()`,
+    `alert_display()` (snooze, nothing to report, dismissal with rise or
+    15 minutes), `alert_for()` with `follow_counts_down()`, `dismiss()`,
+    `snooze()`, `resume()`, `end_of_day()` with `zoneinfo`, and the signed
+    snapshot helpers.
+  - `catalog/models.py` — `ProductQuerySet.low_stock()`, the same rule as
+    `stock_status()`, for the alert count (and Phase 16).
+  - `dashboard/views.py`, `dashboard/urls.py`, `dashboard/tests/routes.py` —
+    the poll (204 when unchanged, `never_cache`) and the dismiss, snooze and
+    resume actions (htmx partial or redirect to a safe dashboard `next`),
+    registered with the access test.
+  - `dashboard/templatetags/dashboard_alerts.py`,
+    `templates/dashboard/_alert_region.html`, `_alert.html`,
+    `_alert_status.html`, `_alert_update.html`, `templates/dashboard/base.html`
+    — the in-flow pop-up on every dashboard page, with a persistent
+    `role="status"` sentence updated out of band.
+  - `static/vendor/zxing/` — `@zxing/browser` 0.2.1 (its npm tarball's hash
+    checked) with its MIT licence and the bundled `@zxing/library`'s Apache-2.0
+    licence.
+  - `static/js/pickup-scanner.js`, `templates/dashboard/pickup.html`,
+    `templates/base.html` — the scanner card (hidden without JavaScript), the
+    script, and a `scripts` block so only the pickup page loads them.
+  - `templates/icons/` — Font Awesome `bell`, `bell-slash`, `camera`,
+    `video-slash`.
+  - `demo/seed.py`, `demo/management/commands/seed_demo.py` — every run clears
+    the demo staff account's alert state, and says so.
+  - `static/css/site.css` — rebuilt for the new classes.
+  - Tests: `dashboard/tests/test_alert_rules.py` (TDD),
+    `test_alerts.py`, `test_alert_concurrency.py`, `test_pickup_scanner.py`,
+    `config/tests/test_vendored_scanner.py`, and two seed tests.
+  - Docs: `docs/architecture.md` (stack, URLs, the alerts module, research
+    findings), `docs/business-rules.md`, `docs/frontend.md`,
+    `docs/testing.md`, `docs/workflow.md`, `CLAUDE.md`; the plan's criteria
+    ticked.
+- **TDD:** three alert behaviours, each through the real pages with a
+  controllable clock: a dismissed alert returns as soon as either count rises
+  (orders or low stock); it returns at exactly 15:00 after a dismissal if the
+  condition still holds (hidden at 14:59); a snooze hides it even when counts
+  rise until it ends (hidden at 59:59, shown at 60:00), with "Orders (N)"
+  right throughout. Each went RED on an assertion, was approved, then GREEN.
+  The camera scanner skipped TDD: it runs in the browser and the project has
+  no browser automation, so it is covered by markup and script tests plus a
+  manual check.
+- **Decisions:** `@zxing/browser` 0.2.1 chosen over unmaintained
+  `html5-qrcode`, `qr-scanner` and `jsQR`, and over `barcode-detector`
+  (needs a CDN-fetched WebAssembly file by default). The pop-up sits in the
+  page flow, not floating (WCAG 2.2 2.4.11). It works without JavaScript. An
+  unchanged poll gets 204. Dismiss uses the signed snapshot's counts. The
+  dismissed counts follow real counts down, so a new order after one was
+  prepared still shows. End of day is midnight America/Chicago, and a
+  snooze clears any dismissal. The pop-up hides when both counts are 0.
+  Every seed run clears the demo staff account's alert state. The announced
+  sentence is a separate `role="status"` element updated out of band, so the
+  buttons aren't read aloud. After a scan the camera stops (not just pauses)
+  and Start stays disabled until the check answers; every decoded QR text
+  is submitted unchanged, so the server alone decides what is valid. Start
+  uses `aria-disabled`, not `disabled`, so keyboard focus isn't lost.
+- **Deviations:** the user approved the recommended "Resume alerts" button
+  and added the safeguards listed in prompt 2: a signed snapshot, the 204
+  test, the duplicate-scan pause, the asset hash test and both licences,
+  concurrency safety and `zoneinfo`. All were built.
+  The criterion "Manual check: QR scan from a phone screen to the laptop
+  webcam, and the denied-permission path" is left unticked for the user to
+  do in a browser.
+- **Sideways:** new tests first failed for test-side reasons, not code
+  faults: an apostrophe in the refused-dismiss message is HTML-escaped in the
+  page; the scanner script's header comment mentions `/dashboard/`, so the
+  "no URLs in the script" check now strips comments first; and two multi-line
+  messages were cut short by a one-line regex. Ruff flagged long lines and
+  import order in the new tests, which were fixed. The first dashboard test run
+  ran past the 2-minute foreground limit and finished in the background.
+
 ## 2026-12-01 — Buff Shop: Phase 14/18, Disable and enable customers
 
 ### Prompts

@@ -3,7 +3,7 @@
 Read when creating apps, models, settings or URLs, or deciding where code belongs. Full detail: [PRD › Implementation Decisions](../prd/buff-shop.md#implementation-decisions).
 
 ## Stack
-- Django + SQLite, htmx, Pillow (installed from Phase 2), `qrcode` 8.2 (Phase 6), `django-axes` 9.1.0 (Phase 11).
+- Django + SQLite, htmx, Pillow (installed from Phase 2), `qrcode` 8.2 (Phase 6), `django-axes` 9.1.0 (Phase 11), `@zxing/browser` 0.2.1 (Phase 15, a vendored browser file for the camera scanner; see [frontend.md](frontend.md#qr)).
 - Tooling: pytest-django, factory_boy, pytest-cov, ruff.
 - Tailwind via the standalone CLI binary (no Node.js). See [frontend.md](frontend.md).
 
@@ -66,12 +66,15 @@ Read when creating apps, models, settings or URLs, or deciding where code belong
 | `dashboard:customer_detail` | `/dashboard/customers/<pk>/`: one customer: email, joined, status, a "Disable account" or "Enable account" link, open orders (oldest first), the 10 newest orders, and the account history (newest first: when, action, who, reason) |
 | `dashboard:customer_disable` (GET, POST) | `/dashboard/customers/<pk>/disable/`: reason (required, ≤ 200) and the customer's open orders with an unticked "Also cancel these open orders" box → `disable_customer()`. Back to `customer_detail` with a message naming any cancelled orders. A customer already disabled → back with "already disabled" |
 | `dashboard:customer_enable` (GET, POST) | `/dashboard/customers/<pk>/enable/`: reason (required) → `enable_customer()`. Back to `customer_detail` |
+| `dashboard:alerts` (GET only) | `/dashboard/alerts/`: the alert pop-up's 30-second htmx poll (`AlertPollView`). `?shown=<signed snapshot>` of what the page shows; unchanged → **204 No Content** (htmx swaps nothing), else `dashboard/_alert_update.html`. `never_cache` |
+| `dashboard:alerts_dismiss` / `alerts_snooze` / `alerts_resume` (POST only) | `/dashboard/alerts/dismiss/` (`shown`: the signed snapshot), `…/snooze/` (`length`: `hour` or `day`), `…/resume/`. htmx gets the updated pop-up; without JS a redirect to `next` (a `/dashboard/` path on this site, else `dashboard:home`) with a message |
 | admin | `/admin/`, superuser only |
 
 ## Catalog
 - `catalog.Category` (unique name; Textbook, Merchandise and Lab Kit added by data migration `0002`). Edited only in `/admin/`.
 - `catalog.Product`: title, category (PROTECT), description, price, optional image, alt text (blank defaults to the title in `save()`), stock, `low_stock_threshold` (default 5), `is_active`. A `CheckConstraint` (`catalog_product_stock_gte_0`) keeps `stock >= 0`.
 - **`Product.objects.active()`** is the shared active-products helper. Every customer-facing product query starts from it.
+- **`ProductQuerySet.low_stock()`** narrows to products at or below their own threshold (out of stock included), the same rule as `stock_status()`. The alert pop-up counts `Product.objects.active().low_stock()`; Phase 16's low-stock list can too.
 - **`ProductQuerySet.search(text)`** narrows any product queryset to titles or descriptions containing every word of `text` (case-insensitive, partial, any order, each word in either field; blank returns it unchanged). Customer-facing callers chain it after `active()`: `Product.objects.active().search(q)`.
 - `catalog/forms.py`: `CatalogSearchForm` (GET; `q`, a `SearchInput` cut to `MAX_SEARCH_LENGTH` (100); `category`, a `ModelChoiceField` with "All categories"). The view validates it and uses only the valid values, then shows an unbound copy with those values as `initial`, so an ignored value never shows an error.
 - **`catalog.models.stock_status(stock, threshold)`** returns a `StockStatus` choice: `.value` is the stable id (`in_stock`, `low_stock`, `out_of_stock`) and `.label` is the customer wording. `product.stock_status` uses the product's own threshold.
@@ -127,6 +130,10 @@ Read when creating apps, models, settings or URLs, or deciding where code belong
 - **Every new dashboard route must be registered** in `dashboard/tests/routes.py` (name, methods, sample kwargs, `superuser_only`), or the access test fails. See [testing.md](testing.md).
 - Staff product queries do **not** use `active()`: staff see every product.
 - "Orders (N)" in the dashboard menu: `dashboard.context_processors.placed_order_count` gives a lazy `placed_order_count` (one query, only if rendered, active staff only). `DashboardHomeView` passes its own plain number, which wins.
+- **Alert pop-up (Phase 15).** `dashboard.AlertState` (the dashboard app's only model): one row per staff member (`user` is a unique `OneToOneField`, CASCADE), `snoozed_until`, `dismissed_at`, `dismissed_new_orders`, `dismissed_low_stock`. It never affects the counts, "Orders (N)" or badges. Rules in [business-rules.md](business-rules.md#stock-status-and-notifications).
+  - **`dashboard/alerts.py`**: `current_counts()` → `AlertCounts(new_orders, low_stock)` (`Order.objects.placed()`, `Product.objects.active().low_stock()`); **`alert_display(counts, state, now)`** → `AlertDisplay` (`visible` / `snoozed` / `hidden`), the pure rule; **`alert_for(user)`** → `Alert` (counts, display, `snoozed_until`, `.snapshot`), also lowering the dismissed counts when the real ones fell (`follow_counts_down()`, one `Least()` UPDATE, only when needed); **`dismiss(user, shown)`**, **`snooze(user, SnoozeLength.HOUR | DAY)`** (returns the end), **`resume(user)`**; `end_of_day(now)`, `shop_timezone()` (`ZoneInfo(TIME_ZONE)`); `sign_snapshot()` / `read_snapshot()` / `shown_counts()` (`django.core.signing`, salt `SNAPSHOT_SALT`, bound to the user id). All raise `PermissionDenied` for anyone but active staff. `DISMISS_REMINDER` (15 min), `SNOOZE_HOUR`, `POLL_SECONDS` (30).
+  - Views (`dashboard/views.py`): `AlertPollView`, and `AlertActionView` (POST) with `AlertDismissView`, `AlertSnoozeView`, `AlertResumeView`; `alert_context()` builds the template context; `alert_next()` / `safe_dashboard_url()` pick the page to return to (`HX-Current-URL` for htmx).
+  - `{% load dashboard_alerts %}{% staff_alert %}` (`dashboard/templatetags/dashboard_alerts.py`, an inclusion tag) draws the pop-up in `templates/dashboard/base.html` on every dashboard page, active staff only.
 - Pickup (`dashboard/views.py`): `PickupView` and `PickupConfirmView`, both `StaffRequiredMixin` first, then `PickupResultMixin` (renders the page, or the result partial for htmx, with form errors in it too). Form: `PickupCodeForm` (`code`, required). Both are decorated `never_cache` + `sensitive_post_parameters("code")`.
 - Staff order actions (`dashboard/views.py`): `OrderActionView` (POST only) is the base of `OrderAdvanceView`, `OrderUndoView` and `OrderCancelView`. It reads the status the page showed from the form (`OrderActionForm`, a hidden `status`), works out the target from that, sets `order.status` to it and calls `change_status(actor=STAFF)`, so a stale click gets `StaleStatus` ("has changed since you opened it"), never a skipped step. `StaffCancelForm` adds the required `reason`. `staff_order_context()` builds the order page's context (including `history`, newest first) for the detail view and a refused cancel.
 
@@ -164,6 +171,12 @@ Read when creating apps, models, settings or URLs, or deciding where code belong
 - Django 6.1.3: SQLite `OPTIONS["transaction_mode"]` accepts DEFERRED/IMMEDIATE/EXCLUSIVE (added in Django 5.1).
 - Django 6.1 deprecates `EMAIL_BACKEND` and the `EMAIL_*` settings in favour of `MAILERS = {"default": {"BACKEND": ..., "OPTIONS": {...}}}`.
 - django-axes 9.0.0 lists Django 6.1 support (needed in Phase 11).
+
+## Research findings (Phase 15, camera QR scanner, npm registry and package source, Dec 2026)
+- **Chosen: `@zxing/browser` 0.2.1** (MIT, released 6 Jul 2026; its `@zxing/library` 0.23.0, Apache-2.0, Apr 2026). Its `umd/zxing-browser.min.js` (441 KB) bundles the library and sets the global `ZXingBrowser`, so one file is vendored. Pure JavaScript: no WebAssembly, no CDN.
+- `BrowserQRCodeReader.decodeFromConstraints(constraints, video, callback)` asks for the camera (`getUserMedia`) and resolves to controls whose `stop()` runs a finalizer that stops the media tracks and clears the video's source, so the camera light goes off. The callback runs on every frame (`result` or a not-found error).
+- Not chosen: `html5-qrcode` 2.3.8 (last release Apr 2023), `qr-scanner` 1.4.2 (Nov 2022), `jsQR` 1.4.0 (Apr 2021): unmaintained. `barcode-detector` 3.2.5 (a polyfill of the W3C BarcodeDetector API over `zxing-wasm`) is well maintained but needs a ~950 KB `.wasm` file that it fetches from a CDN by default. The native `BarcodeDetector` API isn't in Chrome on Windows or Linux.
+- Both tarballs' SHA-512 matched the registry's published `integrity`. Camera access needs a secure context: `https://` or `localhost`.
 
 ## Research findings (Phase 11, django-axes 9.1.0 read in installed source, Nov 2026)
 - 9.1.0 is the latest release and lists Django 6.1 and Python 3.12+.

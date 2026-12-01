@@ -1,0 +1,20 @@
+{% comment %}
+The staff alert pop-up, drawn at the top of every dashboard page ({% staff_alert %}).
+
+#staff-alert-status is the polite live region: it stays in the page and holds
+only the sentence to announce, updated out of band, so the buttons aren't read
+out on every change. #staff-alert holds what is seen. htmx polls every 30 s,
+sending the signed snapshot of what is shown; an unchanged pop-up gets 204
+and nothing is swapped. If a swap removes the focused button, focus moves to
+the pop-up's message.
+{% endcomment %}
+{% if show_alert_region %}
+<div id="staff-alert-status" role="status" class="sr-only">{% include "dashboard/_alert_status.html" %}</div>
+<div id="staff-alert"
+     hx-get="{% url 'dashboard:alerts' %}" hx-trigger="every {{ alert_poll_seconds }}s"
+     hx-include="#staff-alert-shown" hx-swap="innerHTML" hx-disinherit="*"
+     hx-on::before-swap="this.dataset.hadFocus = this.contains(document.activeElement) ? 'yes' : ''"
+     hx-on::after-settle="if (this.dataset.hadFocus && !this.contains(document.activeElement)) document.getElementById('staff-alert-message')?.focus(); this.dataset.hadFocus = ''">
+  {% include "dashboard/_alert.html" %}
+</div>
+{% endif %}

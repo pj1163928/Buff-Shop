@@ -769,3 +769,35 @@ def test_rerun_restores_demo_statuses_through_the_account_history():
     assert f"{ALEX.email} enabled again" in out and f"{DISABLED_DEMO_EMAIL} disabled" in out
     # The seed never cancels orders when it disables.
     assert list(Order.objects.values_list("pk", "status")) == order_states
+
+
+# --- Alert pop-up (Phase 15) ---------------------------------------------------------
+
+
+def test_after_seeding_the_staff_dashboard_shows_the_alert_pop_up():
+    seed()
+    client = Client()
+    client.force_login(User.objects.get(email=STAFF.email))
+    html = client.get(reverse("dashboard:home")).content.decode()
+    low = Product.objects.active().low_stock().count()
+    assert low > 0
+    assert 'data-alert="visible"' in html
+    assert ">2 new orders<" in html and f">{low} low stock<" in html
+
+
+def test_rerun_clears_only_the_demo_staff_alert_state():
+    from dashboard.alerts import AlertCounts, SnoozeLength, dismiss, snooze
+    from dashboard.models import AlertState
+
+    seed()
+    staff = User.objects.get(email=STAFF.email)
+    owner = User.objects.get(email=OWNER.email)
+    snooze(staff, SnoozeLength.DAY)
+    dismiss(owner, AlertCounts(2, 1))
+
+    out = seed()
+
+    assert not AlertState.objects.filter(user=staff).exists()
+    assert AlertState.objects.filter(user=owner).exists()
+    assert f"Alert pop-up demo: {STAFF.email}'s dismissal and snooze were cleared" in out
+    assert "were cleared" not in seed()  # nothing to clear the next time

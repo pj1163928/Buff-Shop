@@ -538,15 +538,15 @@ Camera scanning works on the laptop at `localhost`.
 
 ### Acceptance criteria
 
-- [ ] The scanner library is researched and pinned to an exact version, and loads only on the pickup page.
-- [ ] A scan triggers the same server-side verification as a typed code. Scanning can't bypass the Ready check.
-- [ ] Each camera outcome shows a clear text message and leaves the typed field working: permission denied, no camera, or insecure context.
-- [ ] The scanner can be started and stopped with the keyboard, and the camera is released when stopped or when leaving the page.
-- [ ] Alert counts match orders in Placed and active products at or below their threshold.
-- [ ] Dismissed: the pop-up is hidden until a count rises, or until 15 minutes pass with the condition still true. Tested with a controllable clock.
-- [ ] Snooze for 1 hour or end of day hides it, even if counts rise. Badges and the menu count are unaffected.
-- [ ] The pop-up is a polite live region and can be dismissed by keyboard.
-- [ ] New dashboard routes pass the persistent access test.
+- [x] The scanner library is researched and pinned to an exact version, and loads only on the pickup page.
+- [x] A scan triggers the same server-side verification as a typed code. Scanning can't bypass the Ready check.
+- [x] Each camera outcome shows a clear text message and leaves the typed field working: permission denied, no camera, or insecure context.
+- [x] The scanner can be started and stopped with the keyboard, and the camera is released when stopped or when leaving the page.
+- [x] Alert counts match orders in Placed and active products at or below their threshold.
+- [x] Dismissed: the pop-up is hidden until a count rises, or until 15 minutes pass with the condition still true. Tested with a controllable clock.
+- [x] Snooze for 1 hour or end of day hides it, even if counts rise. Badges and the menu count are unaffected.
+- [x] The pop-up is a polite live region and can be dismissed by keyboard.
+- [x] New dashboard routes pass the persistent access test.
 - [ ] Manual check: QR scan from a phone screen to the laptop webcam, and the denied-permission path.
 
 ### TDD

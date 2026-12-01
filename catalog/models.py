@@ -71,6 +71,14 @@ class ProductQuerySet(models.QuerySet):
             )
         return queryset
 
+    def low_stock(self) -> "ProductQuerySet":
+        """Products at or below their own low-stock threshold, out of stock included.
+
+        The same rule as ``stock_status()``: anything that isn't In Stock. It
+        only narrows a queryset: the staff alert counts ``active().low_stock()``.
+        """
+        return self.filter(stock__lte=models.F("low_stock_threshold"))
+
 
 class Product(models.Model):
     """Something the shop sells. Sizes are separate products; never hard-deleted."""

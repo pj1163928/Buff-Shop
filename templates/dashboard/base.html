@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load dashboard_alerts %}
 {% comment %}Layout for every staff page: the dashboard menu, then the page.{% endcomment %}
 {% block content %}
 <div class="flex flex-col gap-6 lg:flex-row lg:gap-10">
@@ -38,6 +39,7 @@
     </ul>
   </nav>
   <div class="min-w-0 flex-1">
+    {% staff_alert %}
     {% block dashboard_content %}{% endblock %}
   </div>
 </div>
