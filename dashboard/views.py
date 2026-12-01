@@ -34,7 +34,7 @@ from orders.services import (
 from orders.transitions import Actor, is_allowed, next_step, previous_step
 from stock.services import DuplicateSubmission, InsufficientStock, change_stock
 
-from . import alerts
+from . import alerts, analytics
 from .access import StaffRequiredMixin
 from .forms import (
     STOCK_FORMS,
@@ -827,3 +827,33 @@ class CustomerEnableView(CustomerStatusView):
     def change(self, customer, form):
         enable_customer(customer, by=self.request.user, reason=form.cleaned_data["reason"])
         return f"{customer.get_full_name()}'s account is enabled. They can log in again."
+
+
+# --- Analytics ---------------------------------------------------------------------
+
+
+class AnalyticsView(StaffRequiredMixin, TemplateView):
+    """Revenue, order counts, best-sellers and low stock, for ``?period=week|month|all``.
+
+    The figures come from ``dashboard.analytics``. An unknown period shows All
+    time. The low-stock list is always what is low right now.
+    """
+
+    template_name = "dashboard/analytics.html"
+    http_method_names = ["get", "head", "options"]
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        period = analytics.parse_period(self.request.GET.get("period"))
+        report = analytics.analytics_for(period)
+        base = reverse("dashboard:analytics")
+        context["report"] = report
+        context["period_filters"] = [
+            {
+                "label": choice.label,
+                "url": base if choice == analytics.DEFAULT_PERIOD else f"{base}?period={choice}",
+                "current": choice == period,
+            }
+            for choice in analytics.Period
+        ]
+        return context

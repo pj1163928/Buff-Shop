@@ -52,4 +52,5 @@ DASHBOARD_ROUTES: dict[str, RouteSpec] = {
     "dashboard:alerts_dismiss": RouteSpec(POST),
     "dashboard:alerts_snooze": RouteSpec(POST),
     "dashboard:alerts_resume": RouteSpec(POST),
+    "dashboard:analytics": RouteSpec(GET),
 }

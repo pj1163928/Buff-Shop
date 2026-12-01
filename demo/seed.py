@@ -30,7 +30,7 @@ Safe to run repeatedly. What a second run does:
   ``Cart.add()`` (capped at stock; out-of-stock items are skipped). One line
   holds the discontinued hoodie, which the cart page hides, to show that
   inactive products are dropped. The cart never changes stock.
-* **Demo orders:** a few orders for Sam and Jordan, made through the real
+* **Demo orders:** ten orders for Alex, Sam and Jordan, made through the real
   checkout (``place_order()``), so they deduct stock with checkout history
   and get real order numbers and pickup codes. Some then move on through the
   real ``change_status()`` (each move writes its status history): the demo
@@ -43,8 +43,22 @@ Safe to run repeatedly. What a second run does:
   rerun adds none, and nothing left in a cart during a demo is ordered by
   mistake). An order the stock can no longer fill is skipped, changing
   nothing. Pickup codes are never printed.
-* **Pickup demo:** Jordan's first order is handed over at the counter through
-  the real pickup verification (``confirm_handover()``), so it ends Picked Up.
+* **Dates (for the analytics periods):** the orders are placed oldest first,
+  at three times worked out from the day the seed runs (``PlacedWhen``,
+  ``demo_order_time()``): about six weeks ago (All time only), a time inside
+  exactly one of This week and This month, and now. So the three periods
+  show different figures on any day (except a month starting on a Monday,
+  when This week and This month are the same period). A backdated order's
+  checkout, status moves and any cancel are recorded at its own past times,
+  through the real services (``demo_clock()`` sets the clock they read;
+  history is append-only, so nothing is edited afterwards), and order
+  numbers follow the dates. To keep everything in time order, demo accounts
+  created by a run joined 90 days before it and a new product's stock
+  history starts 60 days before it; if the database already holds later
+  order history, or later stock history for an order's products, that order
+  is placed at the real time instead. A rerun changes no dates.
+* **Pickup demo:** four orders are handed over at the counter through the
+  real pickup verification (``confirm_handover()``), so they end Picked Up.
   Sam's Ready order gets the fixed demo pickup code (``K7F-29Q``, documented in
   docs/workflow.md) instead of a random one, but only when ``demo_pickup_code()``
   allows it: ``ALLOW_DEMO_SEED`` and ``DEBUG`` are both True and the settings
@@ -73,23 +87,32 @@ Safe to run repeatedly. What a second run does:
 
 import uuid
 from collections import Counter
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal
+from enum import StrEnum
 from pathlib import Path
+from unittest import mock
 
 from django.conf import settings
 from django.contrib.auth.hashers import check_password
 from django.core.files import File
 from django.db import transaction
+from django.db.models import Max
+from django.utils import timezone
 
 from accounts.lockout import clear_lockout
 from accounts.models import User
 from accounts.services import disable_customer, enable_customer
 from cart.models import Cart, CartLine
 from catalog.models import Category, Product
+from dashboard.alerts import shop_timezone
+from dashboard.analytics import Period, period_range
 from dashboard.models import AlertState
 from orders.codes import is_valid_pickup_code
-from orders.models import Order, OrderStatus
+from orders.models import Order, OrderStatus, OrderStatusChange
 from orders.services import (
     CheckoutRefused,
     EmptyCart,
@@ -99,7 +122,7 @@ from orders.services import (
     place_order,
 )
 from orders.transitions import Actor
-from stock.models import MovementKind
+from stock.models import MovementKind, StockMovement
 from stock.services import change_stock
 
 
@@ -379,12 +402,21 @@ CUSTOMER_CANCEL = DemoMove(OrderStatus.CANCELLED, Actor.CUSTOMER)
 HANDED_OVER = DemoMove(OrderStatus.PICKED_UP, Actor.PICKUP)
 
 
+class PlacedWhen(StrEnum):
+    """When a demo order is placed, relative to the seed run (see ``demo_order_time()``)."""
+
+    WEEKS_AGO = "weeks_ago"  # about six weeks ago: in All time only
+    ONE_PERIOD = "one_period"  # in exactly one of This week and This month
+    NOW = "now"  # when the seed runs: in every period
+
+
 @dataclass(frozen=True)
 class DemoOrder:
-    """A demo order, placed through the real checkout, oldest first."""
+    """A demo order, placed through the real checkout. ``DEMO_ORDERS`` is oldest first."""
 
     email: str
     items: tuple[tuple[str, int], ...]  # (product title, quantity)
+    placed: PlacedWhen = PlacedWhen.NOW
     # Status changes made straight after it is placed, in order. None: it stays Placed.
     # It ends in the status of the last move.
     moves: tuple[DemoMove, ...] = ()
@@ -405,13 +437,50 @@ class DemoOrder:
 STORE_CANCEL_REASON = "The bottles in stock were dented in delivery. Sorry! Please order again."
 
 # Only well-stocked products, so every demo stock status stays as listed above.
-# Grouped by customer: each customer's orders are placed together, in this order.
+# Oldest first, the order they are placed in, so order numbers follow the dates.
+# Spread over three times (PlacedWhen) so the analytics periods all differ.
 # Between them: 2 Placed, 1 Preparing, 1 Ready for Pick Up (with the known demo
-# pickup code), 1 Picked Up, 1 cancelled by the customer and 1 cancelled by the
+# pickup code), 3 Picked Up, 1 cancelled by the customer and 1 cancelled by the
 # store. Several have realistic multi-step histories, including staff undoing a
 # step. Every move into Ready emails the customer (printed to the console in
 # development), as it would for real.
+COLLECTED = (by_staff(OrderStatus.PREPARING), by_staff(OrderStatus.READY), HANDED_OVER)
+
 DEMO_ORDERS: list[DemoOrder] = [
+    # About six weeks ago: All time only.
+    DemoOrder(
+        "alex@buffshop.test",
+        (("Technical Writing Handbook", 2), ("Intro to Business Analytics (3rd ed.)", 1)),
+        moves=COLLECTED,
+        placed=PlacedWhen.WEEKS_AGO,
+    ),
+    DemoOrder(
+        "sam@buffshop.test",
+        (("Buffs Logo T-Shirt – Medium", 3), ("Buff Hoodie – Small", 1)),
+        moves=COLLECTED,
+        placed=PlacedWhen.WEEKS_AGO,
+    ),
+    DemoOrder(
+        "jordan@buffshop.test",
+        (("Buffs Logo T-Shirt – Medium", 1),),
+        moves=(CUSTOMER_CANCEL,),
+        placed=PlacedWhen.WEEKS_AGO,
+    ),
+    # In this week or this month, not both (whichever started first).
+    DemoOrder(
+        "jordan@buffshop.test",
+        (("Technical Writing Handbook", 1), ("Buffs Logo T-Shirt – Medium", 1)),
+        # Collected at the counter: handed over through pickup verification.
+        moves=COLLECTED,
+        placed=PlacedWhen.ONE_PERIOD,
+    ),
+    DemoOrder(
+        "alex@buffshop.test",
+        (("Buffs Logo T-Shirt – Medium", 2), ("Buff Hoodie – Small", 1)),
+        moves=COLLECTED,
+        placed=PlacedWhen.ONE_PERIOD,
+    ),
+    # When the seed runs: every period.
     DemoOrder(
         "sam@buffshop.test",
         (("Technical Writing Handbook", 1), ("Buffs Logo T-Shirt – Medium", 2)),
@@ -435,20 +504,9 @@ DEMO_ORDERS: list[DemoOrder] = [
     ),
     DemoOrder(
         "jordan@buffshop.test",
-        (("Technical Writing Handbook", 1), ("Buffs Logo T-Shirt – Medium", 1)),
-        # Collected at the counter: handed over through pickup verification.
-        moves=(by_staff(OrderStatus.PREPARING), by_staff(OrderStatus.READY), HANDED_OVER),
-    ),
-    DemoOrder(
-        "jordan@buffshop.test",
         (("Intro to Business Analytics (3rd ed.)", 1), ("Buff Hoodie – Small", 1)),
         # Started by mistake, then undone: back in Placed, so it counts in "Orders (N)".
         moves=(by_staff(OrderStatus.PREPARING), by_staff(OrderStatus.PLACED)),
-    ),
-    DemoOrder(
-        "jordan@buffshop.test",
-        (("Buffs Logo T-Shirt – Medium", 1),),
-        moves=(CUSTOMER_CANCEL,),
     ),
     DemoOrder(
         "jordan@buffshop.test",
@@ -459,6 +517,81 @@ DEMO_ORDERS: list[DemoOrder] = [
         ),
     ),
 ]
+
+# Demo accounts created by a run joined this long before it.
+ACCOUNTS_JOINED_BEFORE = timedelta(days=90)
+# A demo product created by a run got its deliveries this long before it, one
+# STOCK_STEP apart: before every demo order, so stock history adds up in time order.
+STOCK_HISTORY_BEFORE = timedelta(days=60)
+STOCK_STEP = timedelta(hours=1)
+# How long before the run the WEEKS_AGO orders were placed (always before this
+# month and this week), and at what time of day (shop time).
+WEEKS_AGO = timedelta(days=42)
+WEEKS_AGO_AT = time(10, 0)
+# A backdated order's status moves are MOVE_GAP apart, and the orders placed at
+# the same PlacedWhen are ORDER_GAP apart, so each finishes before the next
+# starts. A ONE_PERIOD slot has 12 hours of room (see demo_order_time()), and
+# a test checks DEMO_ORDERS fits in it.
+MOVE_GAP = timedelta(hours=1)
+ORDER_GAP = timedelta(hours=4)
+SLOT_ROOM = timedelta(hours=12)
+
+
+def demo_order_time(when: PlacedWhen, now: datetime, index: int = 0) -> datetime | None:
+    """When the ``index``-th demo order placed ``when`` is placed, for a seed run at ``now``.
+
+    None means the real time. Orders in one slot are ``ORDER_GAP`` apart.
+    ``ONE_PERIOD`` starts halfway between the start of this week and the start
+    of this month, so it falls in whichever of the two started first and not
+    the other; when both start at the same moment (a month beginning on a
+    Monday) the periods are the same anyway, so it starts 12 hours before both.
+    Either way it starts at least ``SLOT_ROOM`` (12 hours) before the later
+    start, leaving room for its orders and their moves.
+    """
+    if when == PlacedWhen.NOW:
+        return None
+    if when == PlacedWhen.WEEKS_AGO:
+        day = timezone.localtime(now, shop_timezone()).date() - WEEKS_AGO
+        start = datetime.combine(day, WEEKS_AGO_AT, tzinfo=shop_timezone())
+    else:
+        week = period_range(Period.WEEK, now).start
+        month = period_range(Period.MONTH, now).start
+        if week == month:
+            start = week - SLOT_ROOM
+        else:
+            # In UTC: subtracting two times in one zone ignores a clock change between them.
+            early, late = sorted(moment.astimezone(UTC) for moment in (week, month))
+            start = early + (late - early) / 2
+    return start + index * ORDER_GAP
+
+
+@contextmanager
+def demo_clock(moment: datetime | None) -> Iterator[None]:
+    """Make everything inside happen at ``moment`` (None: leave the clock alone).
+
+    DEVELOPMENT ONLY, for seed_demo. The services stamp their records with
+    ``timezone.now()`` when they write them (an order's ``placed_at``, status
+    history, stock history), and history is append-only, so the seed sets the
+    clock instead of editing dates afterwards: everything a past demo order
+    did is recorded at the same past time, through the real services.
+    """
+    if moment is None:
+        yield
+        return
+    with mock.patch.object(timezone, "now", return_value=moment):
+        yield
+
+
+def _latest_history(products: list[Product]) -> datetime | None:
+    """The latest moment already recorded for orders, or for ``products``' stock."""
+    moments = [
+        Order.objects.aggregate(latest=Max("placed_at"))["latest"],
+        OrderStatusChange.objects.aggregate(latest=Max("changed_at"))["latest"],
+        StockMovement.objects.filter(product__in=products).aggregate(latest=Max("created_at"))[
+            "latest"
+        ],
+    ]
+    return max((moment for moment in moments if moment is not None), default=None)
 
 
 def demo_order_units() -> Counter:
@@ -500,8 +633,8 @@ def _still_has_demo_password(user: User, account: DemoAccount) -> bool:
     return check_password(account.password, user.password)
 
 
-def _seed_account(account: DemoAccount) -> tuple[str, bool]:
-    """Create or refresh one demo account.
+def _seed_account(account: DemoAccount, joined: datetime) -> tuple[str, bool]:
+    """Create or refresh one demo account. A new account joined at ``joined``.
 
     Returns what happened, in words, and whether the documented password
     works for the account (so the command knows whether to print it).
@@ -515,6 +648,7 @@ def _seed_account(account: DemoAccount) -> tuple[str, bool]:
                 account.password,
                 first_name=account.first_name,
                 last_name=account.last_name,
+                date_joined=joined,
             )
             return "created", True
         # Never overwrite an existing superuser (or any account using this email).
@@ -527,7 +661,7 @@ def _seed_account(account: DemoAccount) -> tuple[str, bool]:
 
     status = "reset" if user is not None else "created"
     if user is None:
-        user = User(email=account.email)
+        user = User(email=account.email, date_joined=joined)
     user.first_name = account.first_name
     user.last_name = account.last_name
     user.is_staff = account.role == "staff"
@@ -583,14 +717,16 @@ def stock_history_for(item: DemoProduct) -> tuple[DemoStockChange, ...]:
     return ()
 
 
-def _record_stock_history(product: Product, item: DemoProduct, staff: User) -> int:
+def _record_stock_history(product: Product, item: DemoProduct, staff: User, start) -> int:
     """Bring a newly created ``product`` to its demo stock through the stock helper.
 
+    The changes are recorded from ``start``, one ``STOCK_STEP`` apart.
     Returns how many stock changes were recorded.
     """
     history = stock_history_for(item)
-    for step in history:
-        change_stock(product, step.change, kind=step.kind, user=staff, reason=step.reason)
+    for index, step in enumerate(history):
+        with demo_clock(start + index * STOCK_STEP):
+            change_stock(product, step.change, kind=step.kind, user=staff, reason=step.reason)
     return len(history)
 
 
@@ -644,52 +780,84 @@ def _apply_demo_pickup_code(order: Order) -> bool:
     return True
 
 
-def _place_demo_orders(staff: User, report: SeedReport) -> list[tuple[str, str]]:
-    """Place the demo orders for customers who have none, then make their status moves.
-
-    Returns each new order's number and final status in words.
-    """
-    placed: list[tuple[str, str]] = []
+def _eligible_customers() -> set[str]:
+    """Emails of the demo customers who get their demo orders: no orders, empty cart."""
+    eligible = set()
     for email in dict.fromkeys(order.email for order in DEMO_ORDERS):
         user = User.objects.filter(email=email, is_staff=False, is_superuser=False).first()
         if user is None or user.orders.exists():
             continue
-        cart = Cart.objects.for_user(user)
-        if cart.lines.exists():  # never order whatever was left in this cart
+        if Cart.objects.for_user(user).lines.exists():  # never order what was left in a cart
             continue
-        for demo in (order for order in DEMO_ORDERS if order.email == email):
-            try:
-                # Its own savepoint: a refused order also takes back its cart lines.
-                with transaction.atomic():
-                    for title, quantity in demo.items:
-                        product = Product.objects.active().filter(title=title).first()
-                        if product is not None:
-                            cart.add(product, quantity)
+        eligible.add(email)
+    return eligible
+
+
+def _place_demo_orders(staff: User, report: SeedReport, now: datetime) -> list[tuple[str, str]]:
+    """Place the demo orders for customers who have none, oldest first, then make their moves.
+
+    A backdated order (``demo_order_time()``) and its moves happen at their
+    past times, ``MOVE_GAP`` apart; if the database already has later order
+    history, or later stock history for its products, it is placed at the real
+    time instead, so nothing is ever dated before what it follows.
+    Returns each new order's number and final status in words.
+    """
+    placed: list[tuple[str, str]] = []
+    eligible = _eligible_customers()
+    in_slot: Counter = Counter()  # orders placed so far at each PlacedWhen
+    for demo in DEMO_ORDERS:
+        if demo.email not in eligible:
+            continue
+        when = demo_order_time(demo.placed, now, in_slot[demo.placed])
+        in_slot[demo.placed] += 1
+        user = User.objects.get(email=demo.email)
+        cart = Cart.objects.for_user(user)
+        # (product, quantity) for the items still sold; a missing one is left out.
+        items = [
+            (product, quantity)
+            for title, quantity in demo.items
+            if (product := Product.objects.active().filter(title=title).first()) is not None
+        ]
+        products = [product for product, _ in items]
+        latest = _latest_history(products)
+        if when is not None and latest is not None and when <= latest:
+            when = None
+        try:
+            # Its own savepoint: a refused order also takes back its cart lines.
+            with transaction.atomic():
+                for product, quantity in items:
+                    cart.add(product, quantity)
+                with demo_clock(when):
                     order = place_order(user, submission_token=uuid.uuid4()).order
-                    if demo.known_code and _apply_demo_pickup_code(order):
-                        report.known_code_order = order.order_number
-                    for move in demo.moves:
-                        if move.by == Actor.PICKUP:
-                            # The real handover: the code is checked, as at the counter.
-                            confirm_handover(order.pickup_code, user=staff)
-                            order.refresh_from_db()
-                            continue
-                        # The real status change: a history row each, and a
-                        # cancel puts the stock back.
-                        change_status(
-                            order,
-                            move.status,
-                            actor=move.by,
-                            user=user if move.by == Actor.CUSTOMER else staff,
-                            reason=move.reason,
-                        )
-            except (CheckoutRefused, EmptyCart, HandoverRefused):
-                # Stock changed during a demo, or the demo staff account's pickup
-                # checks are paused: skip it, nothing changed.
-                continue
-            shown = order.cancellation_display or order.get_status_display()
-            placed.append((order.order_number, shown))
+                if demo.known_code and _apply_demo_pickup_code(order):
+                    report.known_code_order = order.order_number
+                for step, move in enumerate(demo.moves, start=1):
+                    with demo_clock(when and when + step * MOVE_GAP):
+                        _make_demo_move(order, move, user, staff)
+        except (CheckoutRefused, EmptyCart, HandoverRefused):
+            # Stock changed during a demo, or the demo staff account's pickup
+            # checks are paused: skip it, nothing changed.
+            continue
+        shown = order.cancellation_display or order.get_status_display()
+        placed.append((order.order_number, shown))
     return placed
+
+
+def _make_demo_move(order: Order, move: DemoMove, customer: User, staff: User) -> None:
+    """One demo status move, through the real services."""
+    if move.by == Actor.PICKUP:
+        # The real handover: the code is checked, as at the counter.
+        confirm_handover(order.pickup_code, user=staff)
+        order.refresh_from_db()
+        return
+    # The real status change: a history row each, and a cancel puts the stock back.
+    change_status(
+        order,
+        move.status,
+        actor=move.by,
+        user=customer if move.by == Actor.CUSTOMER else staff,
+        reason=move.reason,
+    )
 
 
 def seed_demo() -> SeedReport:
@@ -699,9 +867,10 @@ def seed_demo() -> SeedReport:
     ``settings.ALLOW_DEMO_SEED`` first (the ``seed_demo`` command does).
     """
     report = SeedReport()
+    now = timezone.now()
     with transaction.atomic():
         for account in DEMO_ACCOUNTS:
-            status, password_works = _seed_account(account)
+            status, password_works = _seed_account(account, joined=now - ACCOUNTS_JOINED_BEFORE)
             report.accounts.append((account, status, password_works))
             if clear_lockout(account.email):
                 report.lockouts_cleared.append(account.email)
@@ -727,12 +896,14 @@ def seed_demo() -> SeedReport:
             )
             if created:
                 report.products_created += 1
-                report.stock_changes_recorded += _record_stock_history(product, item, staff)
+                report.stock_changes_recorded += _record_stock_history(
+                    product, item, staff, start=now - STOCK_HISTORY_BEFORE
+                )
             else:
                 report.products_existing += 1
             if _attach_demo_photo(product, item):
                 report.images_attached += 1
 
-        report.orders_placed = _place_demo_orders(staff, report)
+        report.orders_placed = _place_demo_orders(staff, report, now)
         report.cart_lines_added = _fill_demo_cart()
     return report

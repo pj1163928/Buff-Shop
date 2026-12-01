@@ -579,11 +579,11 @@ A This week / This month / All time filter applies to revenue, counts and best-s
 
 ### Acceptance criteria
 
-- [ ] Cancelled orders are excluded from revenue and best-sellers, but appear in the status breakdown.
-- [ ] Revenue uses snapshot prices, not current prices.
-- [ ] The period filter changes the figures correctly at the week and month boundaries.
-- [ ] Figures are shown as text and tables. No information is given by colour alone.
-- [ ] `seed_demo` spreads orders across dates so each period shows different figures.
+- [x] Cancelled orders are excluded from revenue and best-sellers, but appear in the status breakdown.
+- [x] Revenue uses snapshot prices, not current prices.
+- [x] The period filter changes the figures correctly at the week and month boundaries.
+- [x] Figures are shown as text and tables. No information is given by colour alone.
+- [x] `seed_demo` spreads orders across dates so each period shows different figures.
 
 ### TDD
 

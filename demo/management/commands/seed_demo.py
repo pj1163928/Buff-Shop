@@ -54,6 +54,10 @@ class Command(BaseCommand):
             )
             for number, status in report.orders_placed:
                 self.stdout.write(f"  {number}  {status}")
+            self.stdout.write(
+                "  Placed over about six weeks, so This week, This month and All time "
+                "show different figures on /dashboard/analytics/."
+            )
             if report.known_code_order:
                 # Never the code itself: it is documented in docs/workflow.md.
                 self.stdout.write(

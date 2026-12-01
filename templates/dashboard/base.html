@@ -36,6 +36,12 @@
           Customers
         </a>
       </li>
+      <li>
+        <a href="{% url 'dashboard:analytics' %}" class="dash-link"{% if request.resolver_match.view_name == 'dashboard:analytics' %} aria-current="page"{% endif %}>
+          {% include "icons/chart-column.svg" %}
+          Analytics
+        </a>
+      </li>
     </ul>
   </nav>
   <div class="min-w-0 flex-1">

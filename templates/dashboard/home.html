@@ -26,5 +26,12 @@
     </h2>
     <p class="mt-2">Hand over a Ready order: check the customer's pickup code, then confirm.</p>
   </li>
+  <li class="card">
+    <h2 class="flex items-center gap-2 text-xl">
+      {% include "icons/chart-column.svg" with class="h-5 w-5" %}
+      <a href="{% url 'dashboard:analytics' %}">Analytics</a>
+    </h2>
+    <p class="mt-2">Collected and pending revenue, orders by status, the top 5 best-sellers and low stock, for this week, this month or all time.</p>
+  </li>
 </ul>
 {% endblock %}

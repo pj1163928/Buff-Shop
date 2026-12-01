@@ -1,0 +1,146 @@
+{% extends "dashboard/base.html" %}
+{% block title %}Analytics: {{ report.period.label }} · Dashboard{% endblock %}
+{% block dashboard_content %}
+<div class="mb-4">
+  <h1 class="text-3xl uppercase sm:text-4xl">Analytics</h1>
+  <p class="mt-2 max-w-2xl">Revenue, orders and best-sellers for the period you choose, by the date each order was placed. Cancelled orders are left out of revenue and best-sellers but counted under Orders.</p>
+</div>
+
+<nav aria-label="Choose a period" class="mb-3">
+  <ul class="flex flex-wrap gap-2" role="list" id="period-filters">
+    {% for filter in period_filters %}
+      <li>
+        <a href="{{ filter.url }}" class="dash-link border border-line"{% if filter.current %} aria-current="page"{% endif %}>{{ filter.label }}</a>
+      </li>
+    {% endfor %}
+  </ul>
+</nav>
+<p id="period-summary" class="mb-8 text-muted">
+  Showing <strong class="text-charcoal">{{ report.period.label }}</strong>:
+  {% if report.placed %}
+    orders placed from <time datetime="{{ report.placed.first_day|date:'Y-m-d' }}">{{ report.placed.first_day|date:"l, M j" }}</time> to <time datetime="{{ report.placed.last_day|date:'Y-m-d' }}">{{ report.placed.last_day|date:"l, M j, Y" }}</time> (shop time).
+  {% else %}
+    every order ever placed.
+  {% endif %}
+</p>
+
+<section aria-labelledby="revenue-heading" class="mb-10">
+  <h2 id="revenue-heading" class="mb-3 text-2xl uppercase">Revenue</h2>
+  <dl class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+    <div class="card" id="revenue-collected">
+      <dt class="font-display text-sm uppercase tracking-wider text-muted">Collected</dt>
+      <dd class="mt-1 text-3xl font-bold">${{ report.revenue.collected }}</dd>
+      <dd class="mt-2 text-sm">Picked Up orders: paid at the counter.</dd>
+    </div>
+    <div class="card" id="revenue-pending">
+      <dt class="font-display text-sm uppercase tracking-wider text-muted">Pending</dt>
+      <dd class="mt-1 text-3xl font-bold">${{ report.revenue.pending }}</dd>
+      <dd class="mt-2 text-sm">Placed, Preparing and Ready for Pick Up orders: to be paid at pickup.</dd>
+    </div>
+  </dl>
+  <p class="mt-3 text-sm text-muted">Totals use the prices customers saw when they ordered. Cancelled orders count in neither.</p>
+</section>
+
+<section aria-labelledby="orders-heading" class="mb-10">
+  <h2 id="orders-heading" class="mb-3 text-2xl uppercase">Orders</h2>
+  <p class="mb-3"><strong id="total-orders">{{ report.total_orders }}</strong> order{{ report.total_orders|pluralize }} in total.</p>
+  <div class="overflow-x-auto rounded border border-line bg-white shadow-sm sm:max-w-md">
+    <table class="w-full text-left" id="status-counts">
+      <caption class="sr-only">Orders by status, {{ report.period.label }}</caption>
+      <thead class="bg-mist font-display text-sm uppercase tracking-wider">
+        <tr>
+          <th scope="col" class="px-4 py-3">Status</th>
+          <th scope="col" class="px-4 py-3 text-right">Orders</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-line">
+        {% for row in report.status_counts %}
+          <tr>
+            <th scope="row" class="px-4 py-3 font-normal">{{ row.status.label }}</th>
+            <td class="px-4 py-3 text-right">{{ row.count }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+      <tfoot class="border-t-2 border-line font-bold">
+        <tr>
+          <th scope="row" class="px-4 py-3">Total</th>
+          <td class="px-4 py-3 text-right">{{ report.total_orders }}</td>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+</section>
+
+<section aria-labelledby="best-sellers-heading" class="mb-10">
+  <h2 id="best-sellers-heading" class="mb-3 text-2xl uppercase">Top 5 best-sellers</h2>
+  {% if report.best_sellers %}
+    <div class="overflow-x-auto rounded border border-line bg-white shadow-sm" role="region" aria-labelledby="best-sellers-caption" tabindex="0">
+      <table class="w-full min-w-[32rem] text-left" id="best-sellers">
+        <caption id="best-sellers-caption" class="sr-only">Top best-sellers by units sold, {{ report.period.label }}, cancelled orders left out</caption>
+        <thead class="bg-mist font-display text-sm uppercase tracking-wider">
+          <tr>
+            <th scope="col" class="px-4 py-3">Rank</th>
+            <th scope="col" class="px-4 py-3">Product</th>
+            <th scope="col" class="px-4 py-3">Category</th>
+            <th scope="col" class="px-4 py-3 text-right">Units sold</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-line">
+          {% for row in report.best_sellers %}
+            <tr>
+              <td class="px-4 py-3">{{ row.rank }}</td>
+              <th scope="row" class="px-4 py-3">
+                <span class="flex flex-wrap items-center gap-2">
+                  <a href="{% url 'dashboard:product_stock' row.product.pk %}" class="inline-flex min-h-6 items-center font-bold">{{ row.product.title }}</a>
+                  {% if not row.product.is_active %}
+                    <span class="inline-flex items-center gap-1.5 rounded border border-charcoal bg-white px-2 py-0.5 text-sm font-bold whitespace-nowrap text-charcoal">{% include "icons/ban.svg" %}<span>Inactive</span></span>
+                  {% endif %}
+                </span>
+              </th>
+              <td class="px-4 py-3">{{ row.product.category.name }}</td>
+              <td class="px-4 py-3 text-right">{{ row.units }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="mt-3 text-sm text-muted">Ranked by units sold. Equal sales are listed by name.</p>
+  {% else %}
+    <p class="card">No sales in this period.</p>
+  {% endif %}
+</section>
+
+<section aria-labelledby="low-stock-heading">
+  <h2 id="low-stock-heading" class="mb-1 text-2xl uppercase">Low stock</h2>
+  <p class="mb-3 text-muted">Right now, whatever the period: active products at or below their own low-stock threshold, out of stock first.</p>
+  {% if report.low_stock %}
+    <div class="overflow-x-auto rounded border border-line bg-white shadow-sm" role="region" aria-labelledby="low-stock-caption" tabindex="0">
+      <table class="w-full min-w-[40rem] text-left" id="low-stock">
+        <caption id="low-stock-caption" class="sr-only">Low-stock products, lowest stock first</caption>
+        <thead class="bg-mist font-display text-sm uppercase tracking-wider">
+          <tr>
+            <th scope="col" class="px-4 py-3">Product</th>
+            <th scope="col" class="px-4 py-3">Status</th>
+            <th scope="col" class="px-4 py-3 text-right">Stock</th>
+            <th scope="col" class="px-4 py-3 text-right">Low-stock threshold</th>
+            <th scope="col" class="px-4 py-3"><span class="sr-only">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-line">
+          {% for product in report.low_stock %}
+            <tr>
+              <th scope="row" class="px-4 py-3 font-bold">{{ product.title }}</th>
+              <td class="px-4 py-3">{% include "dashboard/_product_badges.html" with product=product %}</td>
+              <td class="px-4 py-3 text-right">{{ product.stock }}</td>
+              <td class="px-4 py-3 text-right">{{ product.low_stock_threshold }}</td>
+              <td class="px-4 py-3 whitespace-nowrap"><a href="{% url 'dashboard:product_stock' product.pk %}" class="inline-flex min-h-6 items-center font-bold">Manage stock<span class="sr-only"> for {{ product.title }}</span></a></td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="card">No active product is at or below its low-stock threshold.</p>
+  {% endif %}
+</section>
+{% endblock %}

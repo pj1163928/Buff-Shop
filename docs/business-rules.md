@@ -144,9 +144,15 @@ Operational requirements for anyone deploying it (the app can't enforce these):
 - **The pop-up never changes anything else:** the "Low Stock" badges and the "Orders (N)" menu count always show the real numbers, whatever the dismissal or snooze.
 
 ## Analytics
-- Collected revenue = Picked Up orders. Pending revenue = Placed, Preparing and Ready orders.
-- Top 5 best-sellers by quantity across non-cancelled orders.
-- Filter: This week / This month / All time.
+`/dashboard/analytics/`, staff (`dashboard/analytics.py`, Phase 16).
+- **Revenue**, from each order line's **saved** unit price × quantity, never the product's current price:
+  - **Collected** = Picked Up orders. **Pending** = Placed, Preparing and Ready for Pick Up orders. **Cancelled orders count in neither.**
+  - Added up in Python as `Decimal`, never in SQL: SQLite would add decimals up as floating point.
+- **Orders:** the total (cancelled included) and the count for each of the five statuses, zeros shown.
+- **Top 5 best-sellers:** by **units sold**, not revenue, across orders that aren't Cancelled (Picked Up included). Ties by the product's **current** title (A–Z). At most 5. Inactive products with sales are included and labelled "Inactive". Units are whole numbers, so the SQL `SUM` is exact.
+- **Low stock:** active products at or below their own threshold, out of stock included (`Product.objects.active().low_stock()`, the alert pop-up's count), lowest stock first, then by title. Always **right now**: the period doesn't apply.
+- **Periods** (revenue, orders and best-sellers, by the order's `placed_at`): **This week** (Monday 00:00 to the next Monday 00:00), **This month** (the 1st at 00:00 to the next 1st), **All time** (the default; any unknown `?period=` too). Boundaries are timezone-aware midnights in shop time (America/Chicago, built with `zoneinfo`, so right across clock changes), and every period is half-open: **`start <= placed_at < next_start`**. A moment late on Sunday in Chicago that is already Monday in UTC still belongs to the old week.
+- Figures are text and tables; nothing is shown by colour alone.
 
 ## Email
 - **Password reset email** (`accounts/emails.py`, templates in `templates/accounts/emails/`): greeting, the email it's for, the one-time link (`SITE_URL` + `accounts:password_reset_confirm`), and "ignore this if you didn't ask". Sent as `LongLinkEmail`, so the link (longer than 78 characters) stays on one line instead of becoming quoted-printable.

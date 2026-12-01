@@ -389,7 +389,7 @@ def test_seed_places_demo_orders_through_checkout():
     output = seed()
 
     orders = demo_orders().order_by("order_number")
-    assert orders.count() == len(DEMO_ORDERS) == 7
+    assert orders.count() == len(DEMO_ORDERS) == 10
     assert [o.user.email for o in orders] == [demo.email for demo in DEMO_ORDERS]
     for order, demo in zip(orders, DEMO_ORDERS, strict=True):
         assert sorted((line.product_name, line.quantity) for line in order.lines.all()) == sorted(
@@ -402,7 +402,7 @@ def test_seed_places_demo_orders_through_checkout():
         assert order.order_number in output
         assert order.pickup_code not in output
         assert order.pickup_code_display not in output
-    assert "Orders: 7 orders created through checkout:" in output
+    assert "Orders: 10 orders created through checkout:" in output
 
 
 def test_seed_has_orders_in_every_status_and_both_kinds_of_cancel():
@@ -414,12 +414,18 @@ def test_seed_has_orders_in_every_status_and_both_kinds_of_cancel():
     assert [order.status for order in orders] == [demo.status for demo in DEMO_ORDERS]
     shown = [order.cancellation_display or order.get_status_display() for order in orders]
     assert shown == [
+        # Weeks ago.
+        "Picked Up",
+        "Picked Up",
+        "Cancelled by customer",
+        # This week or this month.
+        "Picked Up",
+        "Picked Up",
+        # Now.
         "Placed",
         "Preparing",
         "Ready for Pick Up",
-        "Picked Up",
         "Placed",
-        "Cancelled by customer",
         f"Cancelled by store: {STORE_CANCEL_REASON}",
     ]
     for order, status in zip(orders, shown, strict=True):
@@ -499,8 +505,8 @@ def test_seed_emails_each_move_into_ready_without_the_code(
         output = seed()
 
     into_ready = OrderStatusChange.objects.filter(new_status="ready").select_related("order")
-    # Sam's two (one bounced back to Preparing) and Jordan's handed-over order.
-    assert len(mailoutbox) == into_ready.count() == 3
+    # Sam's two now (one bounced back to Preparing) and the four handed-over orders.
+    assert len(mailoutbox) == into_ready.count() == 6
     assert sorted(email.to[0] for email in mailoutbox) == sorted(
         change.order.user.email for change in into_ready
     )
@@ -514,7 +520,7 @@ def test_seed_emails_each_move_into_ready_without_the_code(
 
     with django_capture_on_commit_callbacks(execute=True):
         seed()
-    assert len(mailoutbox) == 3  # a rerun moves no orders, so it sends nothing
+    assert len(mailoutbox) == 6  # a rerun moves no orders, so it sends nothing
 
 
 def test_rerun_places_no_more_orders():
@@ -559,9 +565,10 @@ def test_a_demo_order_the_stock_cannot_fill_is_skipped_without_changes():
     output = seed()
 
     # Sam's and Jordan's water bottle orders are skipped; their other orders go through.
-    assert demo_orders().filter(user__email="sam@buffshop.test").count() == 2
+    assert demo_orders().filter(user__email="sam@buffshop.test").count() == 3
     assert demo_orders().filter(user__email="jordan@buffshop.test").count() == 3
-    assert "Orders: 5 orders created" in output
+    assert demo_orders().filter(user__email="alex@buffshop.test").count() == 2
+    assert "Orders: 8 orders created" in output
     sam = User.objects.get(email="sam@buffshop.test")
     assert not sam.cart.lines.exists()  # the skipped order took its cart lines back
     assert not StockMovement.objects.filter(product__title="Maroon Water Bottle").exists()
@@ -582,17 +589,23 @@ def test_demo_order_is_handed_over_through_pickup_verification():
     seed()
 
     staff = User.objects.get(email=STAFF.email)
-    picked_up = demo_orders().get(status=OrderStatus.PICKED_UP)
-    assert picked_up.user.email == "jordan@buffshop.test"
-    handover = OrderStatusChange.objects.get(order=picked_up, new_status=OrderStatus.PICKED_UP)
-    assert (handover.old_status, handover.changed_by, handover.reason) == (
-        OrderStatus.READY,
-        staff,
-        "Pickup code checked at handover",
-    )
-    # Handover never touches stock: only its checkout movements exist.
-    kinds = set(StockMovement.objects.filter(order=picked_up).values_list("kind", flat=True))
-    assert kinds == {MovementKind.CHECKOUT}
+    picked_up = demo_orders().filter(status=OrderStatus.PICKED_UP)
+    assert sorted(order.user.email for order in picked_up) == [
+        "alex@buffshop.test",
+        "alex@buffshop.test",
+        "jordan@buffshop.test",
+        "sam@buffshop.test",
+    ]
+    for order in picked_up:
+        handover = OrderStatusChange.objects.get(order=order, new_status=OrderStatus.PICKED_UP)
+        assert (handover.old_status, handover.changed_by, handover.reason) == (
+            OrderStatus.READY,
+            staff,
+            "Pickup code checked at handover",
+        )
+        # Handover never touches stock: only its checkout movements exist.
+        kinds = set(StockMovement.objects.filter(order=order).values_list("kind", flat=True))
+        assert kinds == {MovementKind.CHECKOUT}
 
 
 def test_ready_demo_order_gets_the_documented_code_in_development(settings):
@@ -801,3 +814,182 @@ def test_rerun_clears_only_the_demo_staff_alert_state():
     assert AlertState.objects.filter(user=owner).exists()
     assert f"Alert pop-up demo: {STAFF.email}'s dismissal and snooze were cleared" in out
     assert "were cleared" not in seed()  # nothing to clear the next time
+
+
+# --- Analytics demo (Phase 16) ------------------------------------------------------
+
+
+def seed_at(monkeypatch, moment) -> str:
+    """Run the seed as if it were ``moment``."""
+    from django.utils import timezone
+
+    monkeypatch.setattr(timezone, "now", lambda: moment)
+    return seed()
+
+
+def chicago(*args):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    return datetime(*args, tzinfo=ZoneInfo("America/Chicago"))
+
+
+@pytest.mark.parametrize(
+    ("moment", "week_orders", "month_orders"),
+    [
+        # Tuesday 1 December: this week began on Monday 30 November, before this month.
+        (chicago(2026, 12, 1, 9), 7, 5),
+        # Tuesday 15 December: this month began before this week.
+        (chicago(2026, 12, 15, 9), 5, 7),
+        # Monday 1 February 2027: both began at the same moment, so they are the same.
+        (chicago(2027, 2, 1, 9), 5, 5),
+    ],
+)
+def test_seed_spreads_orders_so_the_periods_differ(monkeypatch, moment, week_orders, month_orders):
+    from dashboard.analytics import Period, analytics_for
+
+    seed_at(monkeypatch, moment)
+
+    week, month, everything = (analytics_for(p, moment) for p in Period)
+    assert (week.total_orders, month.total_orders, everything.total_orders) == (
+        week_orders,
+        month_orders,
+        10,
+    )
+    # Collected: two orders weeks ago, two in one period only; Pending: all now.
+    assert everything.revenue.collected > max(week.revenue.collected, month.revenue.collected)
+    if week_orders != month_orders:
+        assert week.revenue.collected != month.revenue.collected
+    assert week.revenue.pending == month.revenue.pending == everything.revenue.pending > 0
+    # Five different best-sellers over all time, none from cancelled orders.
+    assert [(row.product.title, row.units) for row in everything.best_sellers] == [
+        ("Buffs Logo T-Shirt – Medium", 8),
+        ("Buff Hoodie – Small", 4),
+        ("Technical Writing Handbook", 4),
+        ("Intro to Business Analytics (3rd ed.)", 3),
+        ("Maroon Water Bottle", 1),
+    ]
+
+
+def test_seed_history_is_in_time_order(monkeypatch):
+    from orders.models import OrderStatusChange
+
+    seed_at(monkeypatch, chicago(2026, 12, 1, 9))
+
+    orders = list(demo_orders().order_by("order_number"))
+    # Order numbers follow the placed dates.
+    assert [o.placed_at for o in orders] == sorted(o.placed_at for o in orders)
+    for order in orders:
+        # Checked out when it was placed; each status move after the last.
+        checkouts = StockMovement.objects.filter(order=order, kind=MovementKind.CHECKOUT)
+        assert {m.created_at for m in checkouts} == {order.placed_at}
+        moments = [order.placed_at] + list(
+            OrderStatusChange.objects.filter(order=order)
+            .order_by("pk")
+            .values_list("changed_at", flat=True)
+        )
+        assert moments == sorted(moments)
+        # A cancel gives the stock back at the moment it is cancelled.
+        for restore in StockMovement.objects.filter(order=order, kind=MovementKind.CANCEL):
+            assert restore.created_at == moments[-1]
+        # The customer joined before ordering.
+        assert order.user.date_joined < order.placed_at
+    # Every product's stock history adds up in time order, starting from 0.
+    for product in Product.objects.all():
+        stock = 0
+        for movement in product.stock_movements.order_by("created_at", "pk"):
+            stock += movement.change
+            assert movement.resulting_stock == stock, product.title
+        assert stock == product.stock
+
+
+def test_seeded_orders_keep_the_prices_they_were_placed_at():
+    from decimal import Decimal
+
+    seed()
+    prices = {item.title: Decimal(item.price) for item in DEMO_PRODUCTS}
+    for order in demo_orders():
+        for line in order.lines.all():
+            assert line.product_name == line.product.title
+            assert line.unit_price == prices[line.product_name]
+        assert order.total == sum(
+            prices[line.product_name] * line.quantity for line in order.lines.all()
+        )
+
+
+def test_backdated_orders_never_go_before_existing_history():
+    from django.utils import timezone
+
+    from orders.tests.factories import OrderFactory
+
+    # Someone else's order, placed just now, before the demo orders exist.
+    earlier = OrderFactory(placed_at=timezone.now())
+
+    seed()
+
+    # Every demo order is placed at the real time instead, after it, in number order.
+    placed = list(demo_orders().order_by("order_number").values_list("placed_at", flat=True))
+    assert len(placed) == len(DEMO_ORDERS)
+    assert min(placed) >= earlier.placed_at
+    assert placed == sorted(placed)
+
+
+def test_rerun_leaves_every_demo_order_and_its_dates_alone():
+    from orders.models import OrderStatusChange
+
+    def snapshot():
+        return (
+            list(demo_orders().order_by("pk").values_list("order_number", "placed_at", "status")),
+            list(OrderStatusChange.objects.order_by("pk").values_list("pk", "changed_at")),
+            list(StockMovement.objects.order_by("pk").values_list("pk", "created_at")),
+            list(User.objects.order_by("pk").values_list("email", "date_joined")),
+        )
+
+    seed()
+    before = snapshot()
+    seed()
+    assert snapshot() == before
+
+
+def test_demo_order_time_lands_in_the_right_periods_every_day_of_the_year():
+    from datetime import timedelta
+
+    from dashboard.analytics import Period, period_range
+    from demo.seed import SLOT_ROOM, PlacedWhen, demo_order_time
+
+    for day in range(366):
+        now = chicago(2026, 1, 1, 0, 30) + timedelta(days=day, hours=day % 24)
+        week, month = period_range(Period.WEEK, now), period_range(Period.MONTH, now)
+        assert demo_order_time(PlacedWhen.NOW, now) is None
+
+        weeks_ago = demo_order_time(PlacedWhen.WEEKS_AGO, now)
+        assert weeks_ago not in week and weeks_ago not in month
+
+        between = demo_order_time(PlacedWhen.ONE_PERIOD, now)
+        assert between <= now - timedelta(hours=12), now
+        # The slot's last moment (see test_demo_orders_fit_their_slots) is in the same periods.
+        last = between + SLOT_ROOM - timedelta(seconds=1)
+        if week.start == month.start:
+            assert between not in week and between not in month, now
+            assert last not in week and last not in month, now
+        else:
+            assert (between in week) != (between in month), now
+            assert (between in week, between in month) == (last in week, last in month), now
+
+
+def test_demo_orders_fit_their_slots():
+    from collections import defaultdict
+
+    from demo.seed import MOVE_GAP, ORDER_GAP, SLOT_ROOM, PlacedWhen
+
+    # The backdated slots (NOW orders happen at the real time).
+    slots = defaultdict(list)
+    for demo in DEMO_ORDERS:
+        if demo.placed != PlacedWhen.NOW:
+            slots[demo.placed].append(demo)
+    assert set(slots) == {PlacedWhen.WEEKS_AGO, PlacedWhen.ONE_PERIOD}
+    for orders in slots.values():
+        # Each order's moves end before the next order in its slot starts...
+        assert all(len(demo.moves) * MOVE_GAP < ORDER_GAP for demo in orders)
+        # ...and the slot's last move is inside its room.
+        assert (len(orders) - 1) * ORDER_GAP + len(orders[-1].moves) * MOVE_GAP < SLOT_ROOM

@@ -27,6 +27,117 @@ Each entry has this shape:
     - **Outcome:** what was built and what was kept
     - **Deviations:** recommendations overridden, follow-up questions asked
     - **Sideways:** failures, wrong turns, and how they were caught
+## 2026-12-01 — Buff Shop: Phase 16/18, Analytics
+
+### Prompts
+
+1. The `/implement` skill, given `buff-shop phase 16`.
+2. "approved, go ahead with the realistic seed option and these additions:"
+   followed by a pasted list:
+   1. Revenue: keep the groupings (Collected = Picked Up; Pending = Placed,
+      Preparing, Ready; Cancelled excluded); use saved order-line prices and
+      quantities, never current product prices; `Decimal` throughout, not
+      floating point; cancelled orders in neither figure.
+   2. Best-sellers: rank by units, not revenue; exclude cancelled orders;
+      include inactive products with sales, labelled Inactive; ties by
+      current product name; at most five.
+   3. Dates: Monday 00:00 week start, the 1st at 00:00 month start,
+      America/Chicago, All time as the default and for unknown periods; and
+      timezone-aware, half-open intervals `start <= placed_at < next_period_start`.
+   4. Demo data: the realistic seeding approach, keeping stock movements,
+      order placement and status history in time order; order totals
+      consistent with saved prices; deterministic reruns; no change to
+      existing customer stock or order states; document that a fresh
+      database is needed to see the expanded demo data.
+3. "approved, make it pass and move to next red test" (TDD cycle 1 approved).
+4. "approved, make it pass and continue" (TDD cycle 2 approved).
+
+### Summary
+
+- **Outcome:** Phase 16 built: `/dashboard/analytics/` for staff, with
+  Collected and Pending revenue, the order count by status, the top 5
+  best-sellers, the low-stock list, and This week / This month / All time.
+  `seed_demo` now places 10 demo orders spread over about six weeks.
+  1242 tests pass (99% line coverage); `ruff check` and
+  `ruff format --check` clean. `seed_demo` was run twice on a throwaway
+  database: the first run placed orders on 20 Oct, 30 Nov and 1 Dec (This
+  week Collected $143.21, This month $0.00, All time $414.66); the second
+  created nothing.
+- **Changes:**
+  - `dashboard/analytics.py` — new: `Period`, `parse_period()`,
+    `period_range()` → half-open `DateRange` in shop time, `orders_in()`,
+    `revenue()` (Python `Decimal` sum of saved line prices), `status_counts()`,
+    `best_sellers()`, `low_stock_products()`, `analytics_for()`.
+  - `dashboard/views.py`, `dashboard/urls.py`, `dashboard/tests/routes.py` —
+    `AnalyticsView` (GET only) at `dashboard:analytics`, registered with the
+    access test.
+  - `templates/dashboard/analytics.html` — new page: period links with
+    `aria-current`, the dates covered, revenue cards, tables for statuses,
+    best-sellers and low stock, empty states.
+  - `templates/dashboard/base.html`, `templates/dashboard/home.html`,
+    `templates/icons/chart-column.svg` — "Analytics" in the dashboard menu and
+    on the home page, with a Font Awesome icon.
+  - `demo/seed.py` — `PlacedWhen` and `demo_order_time()` (weeks ago, inside
+    exactly one of this week / this month, now), `demo_clock()` so backdated
+    orders, moves and cancels are recorded at their past times through the
+    real services, `DEMO_ORDERS` reordered oldest first with 3 new Picked Up
+    orders (2 for Alex, 1 for Sam), demo accounts joined 90 days back, new
+    products' stock history 60 days back, and the guard that places an order
+    at the real time if later history already exists.
+  - `demo/management/commands/seed_demo.py` — one line pointing to the
+    analytics page.
+  - `static/css/site.css` — rebuilt for the new classes.
+  - Tests: `dashboard/tests/test_analytics_rules.py` (TDD),
+    `dashboard/tests/test_analytics.py`, and `demo/tests/test_seed_demo.py`
+    (five tests updated for the new order list, seven added), and
+    `dashboard/tests/test_orders.py` (the seeded filter counts).
+  - Docs: `docs/architecture.md`, `docs/business-rules.md`,
+    `docs/testing.md`, `docs/workflow.md`, `CLAUDE.md`; the plan's criteria
+    ticked.
+- **TDD:** two behaviours, as the plan recommended. (1) Revenue splits into
+  Collected and Pending from saved prices, cancelled in neither, with prices
+  such as 0.10 and 0.20 that only add up exactly in `Decimal`, and every
+  product's price changed afterwards. (2) Best-sellers ignore cancelled
+  orders (5 cancelled units don't lift product A above B). Each went RED on
+  an assertion against a stub, was approved, then GREEN. Period boundaries,
+  ties, the limit of 5 and the page got ordinary tests.
+- **Decisions:** analytics is a module in the dashboard app, like the
+  alerts; no new models or migrations. Revenue is added up in Python because
+  SQLite sums decimals as floating point; units use SQL `SUM` (whole
+  numbers). Best-sellers show the product's current title and link to its
+  stock page. The low-stock list ignores the period, sorted out of stock
+  first. Period links are plain links (no htmx needed); All time keeps the
+  plain URL. The page names the dates a period covers. The seed's three
+  time slots are worked out from the run's day, so the periods always differ
+  except on a Monday the 1st, when week and month are the same period;
+  orders in one slot are 4 hours apart and their moves 1 hour apart, and a
+  test checks they fit the 12 hours the middle slot guarantees.
+- **Deviations:** the user chose the recommended realistic seed and added
+  the requirements in prompt 2: all were built. The brief said 3 Picked Up
+  orders; there are 4 (Alex has two), which the brief's counting missed.
+  The user's half-open interval was already the design and is now tested
+  one second either side of each boundary.
+- **Sideways:** the first regression run passed the 2-minute foreground
+  limit and finished in the background. Two new tests failed for test-side
+  reasons: Python subtracts two times in the same zone by wall clock, so the
+  clock-change test now converts to UTC (the seed's own midpoint does the
+  same); and the page has a third `aria-current` link, so the test now looks
+  only inside the period links. `test_analytics.py` first took 4 minutes
+  because every order made a new customer (password hashing) and a test
+  made 1,000 of them; one shared customer and bulk inserts brought it to
+  8 seconds. In the seed, orders sharing a slot got the same timestamp, so
+  the "never before existing history" guard placed the second one at the
+  real time; spacing them apart fixed it, and the new slot test keeps it
+  fixed. The first full run had one failure: `dashboard/tests/test_orders.py`
+  (`test_seeded_demo_data_fills_every_filter`) also pinned the old seed's
+  counts, now "All (10)" and "Picked Up (4)". That run also reported 49%
+  coverage for `demo/seed.py`, an artifact of editing the file's docstring
+  while the run was going (the line numbers shifted); the final run measured
+  it again. While checking that, a `git stash` / `git stash pop` was run by
+  mistake; the working tree was checked straight after and nothing was lost.
+  The README's status line still says Phases 1–3; it predates this phase and
+  was left alone.
+
 ## 2026-12-01 — Buff Shop: Phase 15/18, Staff operations: camera scanner and alert pop-up
 
 ### Prompts

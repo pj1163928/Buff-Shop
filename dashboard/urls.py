@@ -57,4 +57,5 @@ urlpatterns = [
     path("alerts/dismiss/", views.AlertDismissView.as_view(), name="alerts_dismiss"),
     path("alerts/snooze/", views.AlertSnoozeView.as_view(), name="alerts_snooze"),
     path("alerts/resume/", views.AlertResumeView.as_view(), name="alerts_resume"),
+    path("analytics/", views.AnalyticsView.as_view(), name="analytics"),
 ]
