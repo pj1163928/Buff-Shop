@@ -51,6 +51,10 @@ Safe to run repeatedly. What a second run does:
   define ``DEMO_PICKUP_CODE`` (only ``config/settings/dev.py`` does), so no one
   misconfigured flag can bring a known code into production. It is applied
   only when that order is created, and never if another order already has it.
+* **Login lockouts:** every demo account's login lockout (django-axes failed
+  attempts) is cleared, so the lockout demo can be run again straight away.
+  Jordan (``LOCKOUT_DEMO_EMAIL``) is the customer for the lockout and
+  password-reset demos; a rerun also puts Jordan's demo password back.
 * Nothing else in the database is touched.
 """
 
@@ -65,6 +69,7 @@ from django.contrib.auth.hashers import check_password
 from django.core.files import File
 from django.db import transaction
 
+from accounts.lockout import clear_lockout
 from accounts.models import User
 from cart.models import Cart, CartLine
 from catalog.models import Category, Product
@@ -138,6 +143,9 @@ class DemoProduct:
 
 # The account that records the demo stock history.
 STAFF_EMAIL = next(a.email for a in DEMO_ACCOUNTS if a.role == "staff")
+# The customer to lock out, and to reset the password of, in the demo. Not
+# Alex (the filled cart) or Sam (the Ready order for the pickup demo).
+LOCKOUT_DEMO_EMAIL = "jordan@buffshop.test"
 
 # Openly licensed placeholder photos, 800 x 600 JPEGs. Credits: images/CREDITS.md.
 DEMO_IMAGE_DIR = Path(__file__).resolve().parent / "images"
@@ -450,6 +458,8 @@ class SeedReport:
     orders_placed: list[tuple[str, str]] = field(default_factory=list)
     # The order given the fixed demo pickup code by this run, if any (never the code).
     known_code_order: str = ""
+    # Demo accounts whose login lockout this run cleared.
+    lockouts_cleared: list[str] = field(default_factory=list)
 
 
 def _still_has_demo_password(user: User, account: DemoAccount) -> bool:
@@ -639,6 +649,8 @@ def seed_demo() -> SeedReport:
         for account in DEMO_ACCOUNTS:
             status, password_works = _seed_account(account)
             report.accounts.append((account, status, password_works))
+            if clear_lockout(account.email):
+                report.lockouts_cleared.append(account.email)
         staff = User.objects.get(email=STAFF_EMAIL)
 
         for item in DEMO_PRODUCTS:

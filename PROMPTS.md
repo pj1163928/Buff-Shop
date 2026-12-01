@@ -27,6 +27,89 @@ Each entry has this shape:
     - **Outcome:** what was built and what was kept
     - **Deviations:** recommendations overridden, follow-up questions asked
     - **Sideways:** failures, wrong turns, and how they were caught
+## 2026-11-30 — Buff Shop: Phase 11/18, Authentication security and account management
+
+### Prompts
+
+1. The `/implement` skill, given `buff-shop phase 11`.
+2. "Approved, proceed to the first test" (the brief, its decisions and the
+   two TDD behaviours).
+3. "Approved, make it pass and move to next red phase" (TDD test 1).
+4. "Approved, make it pass and continue building the phase" (TDD test 2 and
+   its exact 15-minute boundary).
+
+### Summary
+
+- **Outcome:** 5 failed logins lock that email (not the IP address) for
+  exactly 15 minutes, with "Try again in N minutes." on the login page (HTTP
+  429); unknown emails are locked identically, so nothing reveals who has an
+  account. Customers edit their name at `/accounts/profile/` (linked from
+  "Hi, <name>" in the header), change their password (this session stays,
+  every other one ends), and reset a forgotten password by email ("Forgot
+  your password?" on the login page): the same page for unknown emails, a
+  one-time link printed readably in the console, and a completed reset ends
+  old sessions and clears the lockout. `seed_demo` names Jordan as the
+  lockout/reset demo customer and clears demo accounts' lockouts on every
+  run. 848 tests pass (797 before the new tests), 99% coverage; `ruff check`
+  and `ruff format --check` are clean. All 8 acceptance criteria ticked. Not
+  committed when this entry was written.
+- **Changes:**
+  - `pyproject.toml`, `uv.lock`: `django-axes==9.1.0`.
+  - `config/settings/base.py`: the `axes` app, its middleware (last) and
+    backend (first); `AXES_*` settings (limit 5, 15 minutes, email only, the
+    form's `username` field, fixed lock, reset on success, no access log);
+    `axes.W006` silenced with the reason.
+  - `accounts/lockout.py` (new): `LockoutHandler` (the lock ends at exactly
+    15 minutes), `lockout_username()`, `lockout_response()`,
+    `lockout_message()`, `minutes_left()`, `clear_lockout()`.
+  - `accounts/emails.py` (new): `LongLinkEmail` and `ResetPasswordForm`, so
+    the reset link isn't quoted-printable.
+  - `accounts/forms.py`, `views.py`, `urls.py`: `ProfileForm`, `ProfileView`,
+    `PasswordChangeView` and the four reset views (the confirm view clears the
+    lockout); URLs `profile`, `password_change`, `password_reset*`.
+  - Templates: `accounts/profile.html`, `password_change.html`,
+    `password_reset_form.html`, `_done`, `_confirm`, `_complete`, the reset
+    email (`accounts/emails/`); the lockout alert and "Forgot your password?"
+    on `login.html`; the header greeting links to the profile.
+  - `demo/seed.py`, `seed_demo` command: `LOCKOUT_DEMO_EMAIL` (Jordan),
+    demo lockouts cleared each run and reported.
+  - Tests: `accounts/tests/test_lockout_rules.py`, `test_lockout.py`,
+    `test_profile.py`, `test_password_change.py`, `test_password_reset.py`;
+    seed tests; `cart/tests/test_views.py` logs in through the login page
+    instead of `client.login()`, which axes refuses.
+  - `static/css/site.css`: rebuilt for the new templates' classes.
+  - Docs: `architecture.md` (URLs, accounts, Phase 11 research findings),
+    `business-rules.md`, `testing.md`, `workflow.md`, `CLAUDE.md`; the plan's
+    Phase 11 criteria ticked.
+- **TDD:** (1) five failures lock that email only, not another email from
+  the same IP; (2) the lock ends after 15 minutes (with a controllable clock),
+  is not extended by tries while locked, and counts down correctly. Test 2
+  was red on the exact boundary: axes counts a failure while it is 15 minutes
+  old *or newer*, so at 15:00 the right password was still refused.
+- **Decisions:** axes 9.1.0 rather than the 9.0.0 noted in Phase 1; a fixed
+  15-minute lock with a countdown, like the Phase 10 pickup pause (axes's
+  default restarts it on every try); a successful login clears the count;
+  axes's log of every successful login turned off; the lockout page is the
+  login page with HTTP 429; a password change returns to the profile with a
+  message instead of a separate page; reset links start with `SITE_URL`;
+  Jordan is the demo customer (Alex has the cart, Sam the pickup order). No
+  limit on reset-email requests (not in the PRD).
+- **Deviations:** none; every recommendation was approved as proposed.
+- **Sideways:** reading the axes source before building showed that its
+  default username field (`email`) would never match the login form's
+  `username` field, that `client.login()` stops working, and that its
+  `axes.W006` warning would fail the `check --deploy` test. The 15:00
+  boundary was predicted from the source and confirmed red. The profile page
+  showed a refused name in the header ("Hi, Patricia" never saved) because
+  `UpdateView` named its object `user`, replacing the logged-in user; caught
+  by a test and fixed with `context_object_name`. Django 6.1 printed the
+  reset email as quoted-printable, breaking the link with "=" in the
+  console; caught by a test and fixed with `LongLinkEmail`. A log-privacy test
+  first failed on factory_boy's own debug lines, not the app's. About ten
+  leftover `tailwind --watch` processes kept rewriting `site.css` unminified
+  whenever a template changed; they were left running and the stylesheet was
+  rebuilt with `tailwind build`.
+
 ## 2026-11-30 — Buff Shop: Phase 10/18, Pickup verification by typed code
 
 ### Prompts

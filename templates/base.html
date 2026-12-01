@@ -48,9 +48,11 @@
                   My orders
                 </a>
               </li>
-              <li class="inline-flex min-h-11 items-center gap-2 px-3 text-sm">
-                {% include "icons/user.svg" %}
-                <span>Hi, {{ user.first_name }}</span>
+              <li>
+                <a href="{% url 'accounts:profile' %}" class="nav-link"{% if request.resolver_match.view_name == 'accounts:profile' or request.resolver_match.view_name == 'accounts:password_change' %} aria-current="page"{% endif %}>
+                  {% include "icons/user.svg" %}
+                  Hi, {{ user.first_name }}<span class="sr-only">: your account</span>
+                </a>
               </li>
               <li>
                 <form method="post" action="{% url 'accounts:logout' %}">

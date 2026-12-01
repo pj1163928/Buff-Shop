@@ -1,13 +1,17 @@
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import login
-from django.contrib.auth.views import LoginView as DjangoLoginView
-from django.contrib.auth.views import LogoutView as DjangoLogoutView
+from django.contrib.auth import views as auth_views
+from django.contrib.auth.mixins import LoginRequiredMixin
+from django.contrib.messages.views import SuccessMessageMixin
 from django.shortcuts import redirect
 from django.urls import reverse_lazy
-from django.views.generic import CreateView
+from django.views.generic import CreateView, UpdateView
 
-from .forms import EmailAuthenticationForm, SignUpForm
+from .emails import ResetPasswordForm
+from .forms import EmailAuthenticationForm, ProfileForm, SignUpForm
+from .lockout import clear_lockout
+from .models import User
 
 
 class SignUpView(CreateView):
@@ -33,7 +37,7 @@ class SignUpView(CreateView):
         return response
 
 
-class LoginView(DjangoLoginView):
+class LoginView(auth_views.LoginView):
     """Email login. "Remember me" keeps the session for two weeks."""
 
     form_class = EmailAuthenticationForm
@@ -49,10 +53,92 @@ class LoginView(DjangoLoginView):
         return response
 
 
-class LogoutView(DjangoLogoutView):
+class LogoutView(auth_views.LogoutView):
     """Log out (POST only) and say so."""
 
     def post(self, request, *args, **kwargs):
         response = super().post(request, *args, **kwargs)
         messages.info(request, "You have been logged out.")
         return response
+
+
+class ProfileView(LoginRequiredMixin, SuccessMessageMixin, UpdateView):
+    """The logged-in user's own name. Email is shown but can't be changed here."""
+
+    form_class = ProfileForm
+    template_name = "accounts/profile.html"
+    success_url = reverse_lazy("accounts:profile")
+    success_message = "Your name has been saved."
+    # Not "user" (UpdateView's default for this model), which would replace the
+    # logged-in user the header greets.
+    context_object_name = "account"
+
+    def get_object(self, queryset=None):
+        # A fresh copy, not request.user: a refused form changes the copy it
+        # checks, and the header must keep showing the saved name.
+        return User.objects.get(pk=self.request.user.pk)
+
+
+class PasswordChangeView(auth_views.PasswordChangeView):
+    """Change password (current one, then the new one twice, with the four rules).
+
+    Django keeps this browser logged in (``update_session_auth_hash``). Every
+    other session for the user ends on its next request, because its stored
+    password hash no longer matches.
+    """
+
+    template_name = "accounts/password_change.html"
+    success_url = reverse_lazy("accounts:profile")
+
+    def form_valid(self, form):
+        response = super().form_valid(form)
+        messages.success(
+            self.request,
+            "Your password has been changed. Any other devices using your account "
+            "have been logged out.",
+        )
+        return response
+
+
+class PasswordResetView(auth_views.PasswordResetView):
+    """Ask for an email and send a one-time reset link (printed to the console in dev).
+
+    The next page says the same thing whether or not the email has an account.
+    """
+
+    form_class = ResetPasswordForm
+    template_name = "accounts/password_reset_form.html"
+    subject_template_name = "accounts/emails/password_reset_subject.txt"
+    email_template_name = "accounts/emails/password_reset_body.txt"
+    success_url = reverse_lazy("accounts:password_reset_done")
+
+    def form_valid(self, form):
+        # Links start with SITE_URL, like the Ready email, not with whatever
+        # host the request claimed.
+        self.extra_email_context = {"site_url": settings.SITE_URL}
+        return super().form_valid(form)
+
+
+class PasswordResetDoneView(auth_views.PasswordResetDoneView):
+    template_name = "accounts/password_reset_done.html"
+
+
+class PasswordResetConfirmView(auth_views.PasswordResetConfirmView):
+    """Set a new password from the emailed link.
+
+    The link works once: setting the password changes the hash its token is
+    built from. The new password ends every existing session (Django's
+    session-hash check), and the email's login lockout is cleared.
+    """
+
+    template_name = "accounts/password_reset_confirm.html"
+    success_url = reverse_lazy("accounts:password_reset_complete")
+
+    def form_valid(self, form):
+        response = super().form_valid(form)
+        clear_lockout(form.user.email)
+        return response
+
+
+class PasswordResetCompleteView(auth_views.PasswordResetCompleteView):
+    template_name = "accounts/password_reset_complete.html"

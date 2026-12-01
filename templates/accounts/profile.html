@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Your account{% endblock %}
+{% block content %}
+<div class="mx-auto max-w-lg">
+  <h1 class="mb-2 text-3xl uppercase">Your account</h1>
+  <p class="mb-6 text-muted">You log in as <strong>{{ user.email }}</strong>.</p>
+  <section aria-labelledby="name-heading" class="card">
+    <h2 id="name-heading" class="mb-4 text-xl uppercase">Your name</h2>
+    {% include "includes/form_errors.html" %}
+    <form method="post" novalidate>
+      {% csrf_token %}
+      <div class="grid gap-x-4 sm:grid-cols-2">
+        {% include "includes/field.html" with field=form.first_name %}
+        {% include "includes/field.html" with field=form.last_name %}
+      </div>
+      <button type="submit" class="btn-primary">
+        {% include "icons/circle-check.svg" %}
+        Save name
+      </button>
+    </form>
+  </section>
+  <section aria-labelledby="password-heading" class="card mt-6">
+    <h2 id="password-heading" class="mb-2 text-xl uppercase">Password</h2>
+    <p class="mb-4">Changing your password logs you out on every other device.</p>
+    <a href="{% url 'accounts:password_change' %}" class="btn-outline">Change password</a>
+  </section>
+</div>
+{% endblock %}

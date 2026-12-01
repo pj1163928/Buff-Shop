@@ -4,6 +4,7 @@ Environment-specific values live in ``dev.py`` and ``prod.py``, which import
 everything from here.
 """
 
+from datetime import timedelta
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
@@ -16,6 +17,8 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
+    # Login lockout (5 failures lock that email for 15 minutes).
+    "axes",
     # Project apps
     "accounts",
     "catalog",
@@ -34,6 +37,8 @@ MIDDLEWARE = [
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    # Last, as django-axes requires: turns a locked-out login into the lockout page.
+    "axes.middleware.AxesMiddleware",
 ]
 
 ROOT_URLCONF = "config.urls"
@@ -89,11 +94,49 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 # --- Accounts -----------------------------------------------------------------
 AUTH_USER_MODEL = "accounts.User"
 
+# AxesStandaloneBackend comes first: it refuses a locked-out email before the
+# password is even checked. It never logs anyone in itself.
+AUTHENTICATION_BACKENDS = [
+    "axes.backends.AxesStandaloneBackend",
+    "django.contrib.auth.backends.ModelBackend",
+]
+
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
     {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
     {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
     {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
+]
+
+# --- Login lockout (django-axes) ----------------------------------------------
+# 5 failed logins lock that EMAIL for 15 minutes. The lock follows the email,
+# never the IP address, so one student can't lock out a whole campus network.
+# Unknown emails are counted and locked exactly like real ones, so the lockout
+# never reveals whether an account exists. Rules: docs/business-rules.md.
+AXES_FAILURE_LIMIT = 5
+AXES_COOLOFF_TIME = timedelta(minutes=15)
+AXES_LOCKOUT_PARAMETERS = ["username"]
+# Axes's database handler, with the lock ending at exactly 15 minutes.
+AXES_HANDLER = "accounts.lockout.LockoutHandler"
+# The login form posts the email as "username" (Django's AuthenticationForm).
+AXES_USERNAME_FORM_FIELD = "username"
+# Lowercased and trimmed like every stored email, so "PAT@x.edu" and
+# "pat@x.edu" share one count.
+AXES_USERNAME_CALLABLE = "accounts.lockout.lockout_username"
+# The login page with "Try again in N minutes." (HTTP 429).
+AXES_LOCKOUT_CALLABLE = "accounts.lockout.lockout_response"
+# The lock is a fixed 15 minutes from the 5th failure: attempts while locked
+# don't restart it (like the pickup-code pause), so the time shown is true.
+AXES_RESET_COOL_OFF_ON_FAILURE_DURING_LOCKOUT = False
+# A successful login clears the count.
+AXES_RESET_ON_SUCCESS = True
+# Don't keep a record of every successful login: the app doesn't need it.
+AXES_DISABLE_ACCESS_LOG = True
+
+SILENCED_SYSTEM_CHECKS = [
+    # axes.W006 warns that the lockout isn't keyed on the IP address. That is
+    # deliberate (PRD user story 8): students share campus IP addresses.
+    "axes.W006",
 ]
 
 LOGIN_URL = "accounts:login"

@@ -65,6 +65,22 @@ class EmailAuthenticationForm(AuthenticationForm):
         return normalize_email(self.cleaned_data.get("username"))
 
 
+class ProfileForm(forms.ModelForm):
+    """A customer's own first and last name. Email isn't editable.
+
+    Both names are required by the model, and the form trims spaces, so a
+    name of only spaces is refused too.
+    """
+
+    class Meta:
+        model = User
+        fields = ("first_name", "last_name")
+        widgets = {
+            "first_name": forms.TextInput(attrs={"autocomplete": "given-name"}),
+            "last_name": forms.TextInput(attrs={"autocomplete": "family-name"}),
+        }
+
+
 class AdminSignUpForm(AdminUserCreationForm):
     """Django admin's "add user" form for the email-login User."""
 

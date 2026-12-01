@@ -4,9 +4,12 @@ import subprocess
 import sys
 
 import pytest
+from axes.models import AccessAttempt
 from django.conf import settings
 from django.core.files import File
 from django.core.management import CommandError, call_command
+from django.test import Client
+from django.urls import reverse
 from PIL import Image
 
 from accounts.models import User
@@ -17,6 +20,7 @@ from demo.seed import (
     DEMO_IMAGE_DIR,
     DEMO_ORDERS,
     DEMO_PRODUCTS,
+    LOCKOUT_DEMO_EMAIL,
     STORE_CANCEL_REASON,
     demo_order_units,
     stock_history_for,
@@ -649,3 +653,47 @@ def test_known_code_is_never_given_to_a_second_order(settings):
     existing.refresh_from_db()
     assert existing.pickup_code == "K7F29Q"
     assert "uses the documented demo pickup code" not in output
+
+
+# --- Lockout and password-reset demos (Phase 11) ---------------------------------------
+
+
+def _lock(email):
+    client = Client()
+    for _ in range(5):
+        client.post(reverse("accounts:login"), {"username": email, "password": "wrong-guess"})
+
+
+def _logs_in(email, password):
+    response = Client().post(reverse("accounts:login"), {"username": email, "password": password})
+    return response.status_code == 302
+
+
+def test_seed_names_a_customer_for_the_lockout_and_reset_demos():
+    account = next(a for a in DEMO_ACCOUNTS if a.email == LOCKOUT_DEMO_EMAIL)
+    assert account.role == "customer"
+    assert ALEX.email != LOCKOUT_DEMO_EMAIL  # Alex has the demo cart
+    out = seed()
+    assert f"Lockout and password-reset demos: use {LOCKOUT_DEMO_EMAIL}" in out
+    assert "Login lockouts cleared" not in out  # nothing was locked
+
+
+def test_rerun_unlocks_the_demo_customer_and_restores_the_demo_password():
+    seed()
+    account = next(a for a in DEMO_ACCOUNTS if a.email == LOCKOUT_DEMO_EMAIL)
+    jordan = User.objects.get(email=LOCKOUT_DEMO_EMAIL)
+    jordan.set_password("Changed-During-Demo-26")  # as a reset in the demo would
+    jordan.save()
+    _lock(LOCKOUT_DEMO_EMAIL)
+    assert not _logs_in(LOCKOUT_DEMO_EMAIL, "Changed-During-Demo-26")  # locked
+
+    out = seed()
+
+    assert f"Login lockouts cleared: {LOCKOUT_DEMO_EMAIL}." in out
+    assert _logs_in(LOCKOUT_DEMO_EMAIL, account.password)
+
+
+def test_seed_leaves_other_lockouts_alone():
+    _lock("someone.else@buffs.wtamu.edu")
+    seed()
+    assert AccessAttempt.objects.filter(username="someone.else@buffs.wtamu.edu").exists()

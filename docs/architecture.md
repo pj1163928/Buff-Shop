@@ -3,7 +3,7 @@
 Read when creating apps, models, settings or URLs, or deciding where code belongs. Full detail: [PRD › Implementation Decisions](../prd/buff-shop.md#implementation-decisions).
 
 ## Stack
-- Django + SQLite, htmx, Pillow (installed from Phase 2), `qrcode` 8.2 (Phase 6), `django-axes`.
+- Django + SQLite, htmx, Pillow (installed from Phase 2), `qrcode` 8.2 (Phase 6), `django-axes` 9.1.0 (Phase 11).
 - Tooling: pytest-django, factory_boy, pytest-cov, ruff.
 - Tailwind via the standalone CLI binary (no Node.js). See [frontend.md](frontend.md).
 
@@ -39,7 +39,10 @@ Read when creating apps, models, settings or URLs, or deciding where code belong
 | Name | Path |
 |---|---|
 | `catalog:index` | `/`: the catalog (`ProductListView`), 12 per page, `?page=N` |
-| `accounts:signup` / `accounts:login` / `accounts:logout` (POST only) | `/accounts/signup/`, `/accounts/login/`, `/accounts/logout/` |
+| `accounts:signup` / `accounts:login` / `accounts:logout` (POST only) | `/accounts/signup/`, `/accounts/login/`, `/accounts/logout/`. A locked-out login gets the login page with "Try again in N minutes." (HTTP 429) |
+| `accounts:profile` | `/accounts/profile/`: the logged-in user's first and last name (`ProfileView`, both required; email shown, not editable) and a link to change password. The header's "Hi, <name>" links here |
+| `accounts:password_change` | `/accounts/password/change/`: current password, then the new one twice (the four validators). Keeps this session, ends every other one. Back to `accounts:profile` with a message |
+| `accounts:password_reset` → `password_reset_done` → `password_reset_confirm` → `password_reset_complete` | `/accounts/password/reset/`, `…/reset/sent/`, `…/reset/<uidb64>/<token>/`, `…/reset/complete/`: Django's flow. The "sent" page is the same whether or not the email has an account. The link works once; the new password ends every session and clears the email's lockout. Linked as "Forgot your password?" on the login page |
 | `cart:detail` | `/cart/`: the logged-in user's cart (`CartView`), active lines only, with line and cart totals |
 | `cart:add` (POST only) | `/cart/add/<product_id>/`: add `quantity` (≥ 1) of an active product, then back to the safe `next` URL (default the catalog) |
 | `cart:line` (POST only) | `/cart/lines/<product_id>/`: set a line's `quantity` (0 removes it). htmx gets `cart/_update.html`; without JS it redirects to `/cart/` with a message. 404 if the user has no line for that active product |
@@ -114,7 +117,9 @@ Read when creating apps, models, settings or URLs, or deciding where code belong
 - `accounts.User` (`AbstractUser` with `username = None`). `USERNAME_FIELD = "email"`, first and last name required.
 - **Emails are always stored lowercased and trimmed** by `accounts.models.normalize_email()`. It is used by the manager (`create_user`, `get_by_natural_key`, so login and `createsuperuser` too), `User.clean()` (sign-up and admin forms) and `User.save()` (every other path). The database also has a `Lower("email")` unique constraint.
 - Sign-up logs the new customer in, with a browser-close session. Login sets `set_expiry(0)` without "Remember me" and `SESSION_COOKIE_AGE` (two weeks) with it.
-- If you call `login()` yourself, pass `backend=` explicitly, because axes adds a second backend in Phase 11.
+- If you call `login()` yourself, pass `backend=` explicitly: `AUTHENTICATION_BACKENDS` has two entries (axes's `AxesStandaloneBackend` first, which only refuses locked-out emails, then `ModelBackend`).
+- **Lockout (`accounts/lockout.py`, settings `AXES_*` in base):** django-axes counts failed logins per email (`AXES_LOCKOUT_PARAMETERS = ["username"]`, the login form's email field). `LockoutHandler` (`AXES_HANDLER`) is axes's database handler with the lock ending at exactly 15 minutes; `lockout_username()` normalises the email; `lockout_response()` draws the login page with `lockout_message()`; `clear_lockout(email)` forgets an email's failures (password reset, `seed_demo`). Failed attempts are `axes.AccessAttempt` rows (email, IP, user agent; the password is masked). The superuser can see and delete them in `/admin/`. Rules in [business-rules.md](business-rules.md#accounts).
+- Forms: `ProfileForm` (`accounts/forms.py`); `ResetPasswordForm` (`accounts/emails.py`), Django's reset form sending `LongLinkEmail`, which keeps the long reset link on one line (see [business-rules.md](business-rules.md#email)). Reset email templates: `templates/accounts/emails/password_reset_subject.txt`, `password_reset_body.txt` (links start with `SITE_URL`).
 
 ## Settings
 - Base (all environments): SQLite with `OPTIONS = {"transaction_mode": "IMMEDIATE", "timeout": 20}` and `ATOMIC_REQUESTS = False`.
@@ -136,4 +141,15 @@ Read when creating apps, models, settings or URLs, or deciding where code belong
 - Django 6.1.3: SQLite `OPTIONS["transaction_mode"]` accepts DEFERRED/IMMEDIATE/EXCLUSIVE (added in Django 5.1).
 - Django 6.1 deprecates `EMAIL_BACKEND` and the `EMAIL_*` settings in favour of `MAILERS = {"default": {"BACKEND": ..., "OPTIONS": {...}}}`.
 - django-axes 9.0.0 lists Django 6.1 support (needed in Phase 11).
+
+## Research findings (Phase 11, django-axes 9.1.0 read in installed source, Nov 2026)
+- 9.1.0 is the latest release and lists Django 6.1 and Python 3.12+.
+- Setup: the `axes` app, `axes.middleware.AxesMiddleware` **last** in `MIDDLEWARE`, `axes.backends.AxesStandaloneBackend` **first** in `AUTHENTICATION_BACKENDS`. Failures are recorded from Django's `user_login_failed` signal, so they include unknown emails.
+- `AXES_USERNAME_FORM_FIELD` defaults to the model's `USERNAME_FIELD` (`email`), but `AuthenticationForm` posts and authenticates with `username`, so it must be set to `"username"`, or nothing is ever locked.
+- `AXES_LOCKOUT_PARAMETERS = ["username"]` locks by email only. Axes's check `axes.W006` warns about it; it is silenced in `SILENCED_SYSTEM_CHECKS` because the PRD chose it (story 8), and `check --deploy --fail-level WARNING` would fail otherwise.
+- Axes counts a failure while `attempt_time >= now − cool-off` (inclusive), so its lock lasted a moment past 15 minutes; `LockoutHandler` makes it strict. `AXES_RESET_COOL_OFF_ON_FAILURE_DURING_LOCKOUT` (default True) restarts the lock on every try; it is False here.
+- Axes needs the request in `authenticate()`: Django's test `Client.login()` (no request) raises `AxesBackendRequestParameterRequired`. `force_login()` is unaffected.
+- Axes imports `now` by name (`axes.handlers.proxy.now`, `axes.attempts.now`): a test clock must patch those as well as `django.utils.timezone.now`.
+- Its log lines mask the username and IP address (`AXES_SENSITIVE_PARAMETERS`), and stored `post_data` masks the password.
+- Python's email package (used by Django 6.1) sends any body with a line over 78 characters as quoted-printable, which breaks a link in the console. The reset link is about 95 characters, so `LongLinkEmail` raises the limit to RFC 5322's 998.
 - django-tailwind-cli 4.8.2 downloads the Tailwind standalone binary (pinned with `TAILWIND_CLI_VERSION = "4.3.5"`) into `.django_tailwind_cli/` (gitignored). It is a dev-only dependency, installed in dev settings only.

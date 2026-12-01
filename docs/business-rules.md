@@ -94,8 +94,17 @@ Operational requirements for anyone deploying it (the app can't enforce these):
 - `DEMO_PICKUP_CODE` must exist only in `config/settings/dev.py` (a test checks production can't enable it).
 
 ## Accounts
-- Lockout: `django-axes`, by email only (not IP). 5 failures cause a 15-minute lock.
+- **Lockout** (django-axes, `accounts/lockout.py`): 5 failed logins for one email lock **that email** for 15 minutes, from any browser or IP address. Other emails from the same IP are unaffected (campus networks share addresses). The 5th failure already shows the lockout.
+  - The email is counted lowercased and trimmed, so `PAT@x.edu` and `pat@x.edu` share one count. A blank email isn't counted (the form refuses it first).
+  - **Unknown emails are counted and locked exactly like real ones**, and the lockout page is identical, so it never reveals whether an account exists.
+  - While locked, even the right password is refused: the login page with "Too many failed login attempts, so logging in with this email is paused. Try again in N minutes." (HTTP 429), N rounded up, "15 minutes" at the moment of locking.
+  - The lock is a fixed 15 minutes from the 5th failure and ends at exactly 15:00. Tries while locked aren't counted and don't restart it.
+  - A successful login clears the count. A completed password reset clears the lock. The superuser can clear one in `/admin/` (Axes › Access attempts).
+  - Logs never show the email or password (axes masks them).
 - Login errors are generic, so they don't reveal whether an email exists.
+- **Profile:** customers edit their first and last name (both required; spaces alone don't count). Email isn't editable there.
+- **Password change:** the four default validators. The session that made the change stays logged in (`update_session_auth_hash`); every other session for the user ends on its next request (Django's session-hash check).
+- **Password reset:** Django's flow. The "check your email" page is the same whether or not the email has an account, and only active users with a usable password get an email. The link works once (its token depends on the password hash). Setting the new password ends every existing session (session-hash check), doesn't log the user in, and clears that email's lockout. A failed send is logged with the user id only, and the page is unchanged.
 - Disable ≠ lockout. Disabling ends active sessions.
 - Staff can disable or enable **customers only**, with a reason, and it is logged. Never self, other staff or the superuser.
 - The disable screen offers "cancel open orders too?".
@@ -116,6 +125,7 @@ Operational requirements for anyone deploying it (the app can't enforce these):
 - Filter: This week / This month / All time.
 
 ## Email
+- **Password reset email** (`accounts/emails.py`, templates in `templates/accounts/emails/`): greeting, the email it's for, the one-time link (`SITE_URL` + `accounts:password_reset_confirm`), and "ignore this if you didn't ask". Sent as `LongLinkEmail`, so the link (longer than 78 characters) stays on one line instead of becoming quoted-printable.
 - Password reset (Phase 11), plus a "Ready for Pick Up" email that has the order number and never the code.
 - **Ready email (`orders/emails.py`):** sent by `change_status()` on **every** move into Ready, whoever makes it (a Ready → Preparing → Ready bounce simply sends it again). No other move sends anything. Plain text: greeting, order number, items, total to pay, and a link to the order page (`SITE_URL` + `orders:detail`) where the signed-in customer sees the code. The templates (`templates/orders/emails/ready_*.txt`) get only those values, **never the order**, so they can't reach the code. Keep body lines under 78 characters, or the console shows quoted-printable.
 - A failed send (any exception, building or sending) is caught in `send_ready_email()` and logged by `orders.emails` as "Couldn't send the Ready for Pick Up email for order BUF-…", with the traceback, never the code. The order stays Ready and staff see the normal success message.

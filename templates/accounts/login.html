@@ -5,7 +5,13 @@
   <h1 class="mb-2 text-3xl uppercase">Log in</h1>
   <p class="mb-6 text-muted">Use the email address you signed up with.</p>
   <div class="card">
-    {% include "includes/form_errors.html" %}
+    {% if lockout_message %}
+      <div role="alert" class="mb-6 rounded border-l-4 border-danger bg-danger-50 px-4 py-3 text-danger">
+        <p class="flex items-start gap-2 font-bold">{% include "icons/circle-exclamation.svg" with class="mt-1 h-4 w-4" %}<span>{{ lockout_message }}</span></p>
+      </div>
+    {% else %}
+      {% include "includes/form_errors.html" %}
+    {% endif %}
     <form method="post" novalidate>
       {% csrf_token %}
       <input type="hidden" name="next" value="{{ next }}">
@@ -17,6 +23,7 @@
         Log in
       </button>
     </form>
+    <p class="mt-4 text-center"><a href="{% url 'accounts:password_reset' %}">Forgot your password?</a></p>
   </div>
   <p class="mt-6 text-center">New to the Buff Shop? <a href="{% url 'accounts:signup' %}">Create an account</a></p>
 </div>

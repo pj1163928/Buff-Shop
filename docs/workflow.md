@@ -39,6 +39,7 @@ Other skills:
   | customers | `alex@`, `sam@`, `jordan@buffshop.test` | `Customer-Demo-Pass-26` |
 
   Demo pickup code (Sam's Ready order, development only): `K7F-29Q`.
+- **Lockout and password-reset demos:** use **Jordan** (`jordan@buffshop.test`, `LOCKOUT_DEMO_EMAIL`), not Alex (the cart) or Sam (the pickup order). Every run clears the login lockout of each demo account (printed as "Login lockouts cleared: …" when there was one) and resets Jordan's password to the demo one, so both demos can be repeated. Lockouts of other emails are left alone.
 - Re-running is safe. It never duplicates, never overwrites product stock, never reactivates a product, and never changes an existing superuser (its password is shown only if it is still the demo one). Only the staff and customer demo accounts are reset to the values above.
 
 ## Git

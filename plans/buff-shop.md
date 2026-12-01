@@ -412,14 +412,14 @@ Session invalidation is built on Django's session-hash check, so changing the pa
 
 ### Acceptance criteria
 
-- [ ] 5 failures lock that email for 15 minutes. A different email from the same IP is unaffected.
-- [ ] The lockout clears after 15 minutes, tested with a controllable clock.
-- [ ] The error for an unknown email is identical to the error for a wrong password. A reset request for an unknown email shows the same message as for a known one.
-- [ ] Name changes save, and both names stay required.
-- [ ] After a password change, the session that made the change stays logged in, and a second session for the same user is logged out.
-- [ ] The reset email appears in the console and its link works only once. After the reset, old sessions are logged out and the email is no longer locked.
-- [ ] Axes is configured for the email login field. Research findings are recorded before building.
-- [ ] `seed_demo` documents a customer to use for the lockout and reset demos.
+- [x] 5 failures lock that email for 15 minutes. A different email from the same IP is unaffected.
+- [x] The lockout clears after 15 minutes, tested with a controllable clock.
+- [x] The error for an unknown email is identical to the error for a wrong password. A reset request for an unknown email shows the same message as for a known one.
+- [x] Name changes save, and both names stay required.
+- [x] After a password change, the session that made the change stays logged in, and a second session for the same user is logged out.
+- [x] The reset email appears in the console and its link works only once. After the reset, old sessions are logged out and the email is no longer locked.
+- [x] Axes is configured for the email login field. Research findings are recorded before building.
+- [x] `seed_demo` documents a customer to use for the lockout and reset demos.
 
 ### TDD
 

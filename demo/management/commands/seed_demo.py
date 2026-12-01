@@ -1,7 +1,7 @@
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
-from demo.seed import CART_EMAIL, seed_demo
+from demo.seed import CART_EMAIL, LOCKOUT_DEMO_EMAIL, seed_demo
 
 
 class Command(BaseCommand):
@@ -64,4 +64,10 @@ class Command(BaseCommand):
         for account, status, password_works in report.accounts:
             shown = account.password if password_works else "(not shown)"
             self.stdout.write(f"  {account.role:<9}  {account.email:<22}  {shown:<22}  {status}")
+        if report.lockouts_cleared:
+            self.stdout.write(f"Login lockouts cleared: {', '.join(report.lockouts_cleared)}.")
+        self.stdout.write(
+            f"Lockout and password-reset demos: use {LOCKOUT_DEMO_EMAIL} "
+            "(running seed_demo again unlocks it and restores its demo password)."
+        )
         self.stdout.write(self.style.SUCCESS("Demo data is ready."))

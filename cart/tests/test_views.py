@@ -76,12 +76,13 @@ def test_cart_is_still_there_in_a_new_session_on_another_device():
     user = UserFactory()
     product = ProductFactory(title="Lab Safety Goggles", stock=10)
     laptop = Client()
-    laptop.login(email=user.email, password=DEFAULT_PASSWORD)
+    # Log in through the real login page: django-axes needs the request.
+    laptop.post(reverse("accounts:login"), {"username": user.email, "password": DEFAULT_PASSWORD})
     laptop.post(add_url(product), {"quantity": 1})
     laptop.post(reverse("accounts:logout"))
 
     phone = Client()
-    phone.login(email=user.email, password=DEFAULT_PASSWORD)
+    phone.post(reverse("accounts:login"), {"username": user.email, "password": DEFAULT_PASSWORD})
     response = phone.get(CART_URL)
 
     assert "Lab Safety Goggles" in response.content.decode()
