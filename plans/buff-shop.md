@@ -444,10 +444,10 @@ The catalog gets a search box and a category filter. Search is a case-insensitiv
 
 ### Acceptance criteria
 
-- [ ] "hood" matches "Buff Hoodie – Medium". Description matches work. Case is ignored.
-- [ ] The category filter combines with search, and pagination keeps both.
-- [ ] Results come through the active-products helper, so inactive products never show.
-- [ ] The results region is a live region. The plain submit works with JavaScript off.
+- [x] "hood" matches "Buff Hoodie – Medium". Description matches work. Case is ignored.
+- [x] The category filter combines with search, and pagination keeps both.
+- [x] Results come through the active-products helper, so inactive products never show.
+- [x] The results region is a live region. The plain submit works with JavaScript off.
 
 ### TDD
 

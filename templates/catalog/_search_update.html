@@ -1,0 +1,6 @@
+{% comment %}
+htmx response to a search. The main part replaces the inside of
+#catalog-results; the out-of-band part updates the #catalog-status live region.
+{% endcomment %}
+{% include "catalog/_results.html" %}
+<div id="catalog-status" hx-swap-oob="innerHTML">{% include "catalog/_search_status.html" %}</div>

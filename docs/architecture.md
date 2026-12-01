@@ -38,7 +38,7 @@ Read when creating apps, models, settings or URLs, or deciding where code belong
 ## URLs so far
 | Name | Path |
 |---|---|
-| `catalog:index` | `/`: the catalog (`ProductListView`), 12 per page, `?page=N` |
+| `catalog:index` | `/`: the catalog (`ProductListView`), 12 per page, `?q=<words>&category=<id>&page=N`. Search and category are optional and combine; an unknown category is ignored. An htmx request (not a history restore) gets `catalog/_search_update.html`; every response has `Vary: HX-Request` |
 | `accounts:signup` / `accounts:login` / `accounts:logout` (POST only) | `/accounts/signup/`, `/accounts/login/`, `/accounts/logout/`. A locked-out login gets the login page with "Try again in N minutes." (HTTP 429) |
 | `accounts:profile` | `/accounts/profile/`: the logged-in user's first and last name (`ProfileView`, both required; email shown, not editable) and a link to change password. The header's "Hi, <name>" links here |
 | `accounts:password_change` | `/accounts/password/change/`: current password, then the new one twice (the four validators). Keeps this session, ends every other one. Back to `accounts:profile` with a message |
@@ -66,6 +66,8 @@ Read when creating apps, models, settings or URLs, or deciding where code belong
 - `catalog.Category` (unique name; Textbook, Merchandise and Lab Kit added by data migration `0002`). Edited only in `/admin/`.
 - `catalog.Product`: title, category (PROTECT), description, price, optional image, alt text (blank defaults to the title in `save()`), stock, `low_stock_threshold` (default 5), `is_active`. A `CheckConstraint` (`catalog_product_stock_gte_0`) keeps `stock >= 0`.
 - **`Product.objects.active()`** is the shared active-products helper. Every customer-facing product query starts from it.
+- **`ProductQuerySet.search(text)`** narrows any product queryset to titles or descriptions containing every word of `text` (case-insensitive, partial, any order, each word in either field; blank returns it unchanged). Customer-facing callers chain it after `active()`: `Product.objects.active().search(q)`.
+- `catalog/forms.py`: `CatalogSearchForm` (GET; `q`, a `SearchInput` cut to `MAX_SEARCH_LENGTH` (100); `category`, a `ModelChoiceField` with "All categories"). The view validates it and uses only the valid values, then shows an unbound copy with those values as `initial`, so an ignored value never shows an error.
 - **`catalog.models.stock_status(stock, threshold)`** returns a `StockStatus` choice: `.value` is the stable id (`in_stock`, `low_stock`, `out_of_stock`) and `.label` is the customer wording. `product.stock_status` uses the product's own threshold.
 - Images (`catalog/images.py`): `validate_product_image` (Pillow-detected JPEG/PNG/WebP, max 5 MB) and `product_image_path` (random `products/<uuid>.<ext>`, extension from the detected format). Resizing comes in Phase 13.
 - Admin: Category and Product are registered; product stock is read-only there.

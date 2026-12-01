@@ -112,6 +112,7 @@ Operational requirements for anyone deploying it (the app can't enforce these):
 ## Stock status and notifications
 - Status: 0 → Out of Stock; ≤ threshold → "Low Stock — act soon"; above → In Stock. Always use `catalog.models.stock_status()` / `product.stock_status`; never re-implement the comparison.
 - Customer-facing product queries start from `Product.objects.active()`.
+- **Search:** case-insensitive partial match; every typed word must appear in the title or the description (in any order). It combines with an optional category, keeps the name sort and 12 per page, and includes out-of-stock products. Always `Product.objects.active().search(q)`. SQLite ignores case for ASCII letters only (`é` won't match `É`).
 - Staff badges (dashboard product list, `templates/dashboard/_product_badges.html`) use three separate categories: **Out of Stock** (0), **Low Stock** (1 to threshold), **In Stock** (above), plus **Inactive**. Branch on `stock_status.value`.
 - **Out of Stock counts toward the low-stock total** (stock ≤ threshold) for the alert pop-up and the analytics low-stock list, but stays its own status category in every display.
 - Staff pop-up (htmx poll every 30 s) counts orders in Placed and active products at or below their threshold.

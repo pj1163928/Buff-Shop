@@ -27,6 +27,69 @@ Each entry has this shape:
     - **Outcome:** what was built and what was kept
     - **Deviations:** recommendations overridden, follow-up questions asked
     - **Sideways:** failures, wrong turns, and how they were caught
+## 2026-12-01 — Buff Shop: Phase 12/18, Live search and category filter
+
+### Prompts
+
+1. The `/implement` skill, given `buff-shop phase 12`.
+2. "Looks good move to development" (the brief and its decisions, no TDD).
+
+### Summary
+
+- **Outcome:** the catalog at `/` has a search box and a category drop-down.
+  Search ignores case and matches part of a word in the title or description,
+  and every typed word must match. It combines with the category, keeps the
+  name sort and 12 per page, includes out-of-stock products and goes through
+  `Product.objects.active()`. With JavaScript, results update 300 ms after
+  typing stops (debounced htmx partial), and a `role="status"` line announces
+  the count. Without JavaScript the same GET form reloads the page. Page
+  links keep the search and category. 890 tests pass (848 before; 42 new),
+  99% coverage. `ruff check` and `ruff format --check` are clean. All 4
+  acceptance criteria are ticked. Not committed when this entry was written.
+- **Changes:**
+  - `catalog/models.py`: `ProductQuerySet.search(text)`, every word in title
+    or description, case-insensitive, partial.
+  - `catalog/forms.py` (new): `CatalogSearchForm` (`q`, cut to 100
+    characters; `category` with "All categories").
+  - `catalog/views.py`: `ProductListView` filters by the form's valid values,
+    gives htmx the partial (but a history restore the full page), adds
+    `Vary: HX-Request`, and shows an unbound form so an unknown category isn't
+    an error.
+  - Templates: `catalog/index.html` (the search form with the htmx upgrade,
+    the `#catalog-status` live region, `#catalog-results`), new
+    `catalog/_results.html` (grid, `{% querystring %}` page links, empty
+    states), `catalog/_search_status.html`, `catalog/_search_update.html`;
+    new icon `icons/magnifying-glass.svg` (Font Awesome Free 6.7.2).
+  - `static/css/site.css`: rebuilt for the new grid class.
+  - Tests: `catalog/tests/test_search.py` (new).
+  - Docs: `architecture.md` (URL, `search()`, the form), `frontend.md` (the
+    search pattern, `Vary` and history restore), `business-rules.md` (search
+    rules, the SQLite case limit), `testing.md`; `CLAUDE.md` current state;
+    the plan's ticks.
+- **TDD:** skipped, as the plan recommends. Search is a read-only filter on
+  the already-tested active-products helper. Ordinary view tests cover it,
+  and four deliberate breaks of the view (no search, no category filter, no
+  `Vary`, no history-restore check) were each caught.
+- **Decisions:**
+  - Every word must match, in any order and in either field ("medium hoodie"
+    finds "Buff Hoodie – Medium").
+  - The live region is a status line outside the swapped grid, updated out
+    of band (the cart's pattern), so screen readers hear the count and not
+    12 cards per keystroke.
+  - `hx-replace-url` keeps the address bar in step without a history entry
+    per keystroke, and `hx-sync="this:replace"` drops stale responses.
+  - An unknown category is ignored, like the staff order filter's unknown
+    status. Search text is cut to 100 characters.
+  - The seed is unchanged: it already demonstrates search, description
+    matches, the category filter, pagination ("a") and hidden inactive
+    products. No category has more than 12 products, so a test covers
+    category plus a second page.
+  - Known limit: SQLite ignores case only for ASCII letters.
+- **Deviations:** none; the brief was approved as written.
+- **Sideways:** a dev-database spot check couldn't run because there is no
+  `db.sqlite3` yet; the browser guide covers it. Everything else passed on
+  the first run, so the mutation checks above confirmed the tests can fail.
+
 ## 2026-11-30 — Buff Shop: Phase 11/18, Authentication security and account management
 
 ### Prompts

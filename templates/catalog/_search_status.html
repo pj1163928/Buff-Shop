@@ -1,0 +1,4 @@
+{% comment %}
+How many products are listed, in words. Goes inside the #catalog-status live region.
+{% endcomment %}
+{% with count=page_obj.paginator.count %}{% if count %}<p>Showing {{ page_obj.start_index }}–{{ page_obj.end_index }} of {{ count }} product{{ count|pluralize }}{% if search %} matching “{{ search }}”{% endif %}{% if selected_category %} in {{ selected_category.name }}{% endif %}</p>{% elif is_filtered %}<p>No products match{% if search %} “{{ search }}”{% endif %}{% if selected_category %} in {{ selected_category.name }}{% endif %}.</p>{% endif %}{% endwith %}

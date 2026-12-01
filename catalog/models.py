@@ -54,6 +54,23 @@ class ProductQuerySet(models.QuerySet):
         """
         return self.filter(is_active=True)
 
+    def search(self, text: str) -> "ProductQuerySet":
+        """Products whose title or description contains every word of ``text``.
+
+        Case is ignored and parts of words match ("hood" finds "Hoodie"). Each
+        word may match either field, in any order, so "medium hoodie" finds
+        "Buff Hoodie – Medium". Blank ``text`` returns the queryset unchanged.
+
+        It only narrows a queryset: customer-facing callers start from
+        ``active()``. SQLite ignores case for ASCII letters only.
+        """
+        queryset = self
+        for word in text.split():
+            queryset = queryset.filter(
+                models.Q(title__icontains=word) | models.Q(description__icontains=word)
+            )
+        return queryset
+
 
 class Product(models.Model):
     """Something the shop sells. Sizes are separate products; never hard-deleted."""
