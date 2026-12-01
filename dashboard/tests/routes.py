@@ -44,4 +44,8 @@ DASHBOARD_ROUTES: dict[str, RouteSpec] = {
     "dashboard:order_cancel": RouteSpec(POST, kwargs=ORDER),
     "dashboard:pickup": RouteSpec(GET_POST),
     "dashboard:pickup_confirm": RouteSpec(POST),
+    "dashboard:customer_list": RouteSpec(GET),
+    "dashboard:customer_detail": RouteSpec(GET, kwargs={"pk": 1}),
+    "dashboard:customer_disable": RouteSpec(GET_POST, kwargs={"pk": 1}),
+    "dashboard:customer_enable": RouteSpec(GET_POST, kwargs={"pk": 1}),
 }

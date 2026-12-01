@@ -1,0 +1,65 @@
+{% extends "dashboard/base.html" %}
+{% block title %}Customers{% if q %}: “{{ q }}”{% endif %} · Dashboard{% endblock %}
+{% block dashboard_content %}
+<div class="mb-4">
+  <h1 class="text-3xl uppercase sm:text-4xl">Customers</h1>
+  <p class="mt-2 max-w-2xl">Every customer account, by name. Open one to see its orders and history, or to disable or enable it. Staff accounts aren't listed here.</p>
+</div>
+
+<form method="get" action="{% url 'dashboard:customer_list' %}" role="search" class="mb-6 flex max-w-xl flex-wrap items-end gap-3">
+  <div class="min-w-0 flex-1">
+    <label for="customer-search" class="mb-1 block font-bold">Search by name or email</label>
+    <input type="search" name="q" id="customer-search" value="{{ q }}" maxlength="100" autocomplete="off">
+  </div>
+  <button type="submit" class="btn-primary">{% include "icons/magnifying-glass.svg" %} Search</button>
+  {% if q %}<a href="{% url 'dashboard:customer_list' %}" class="inline-flex min-h-6 items-center font-bold">Clear search</a>{% endif %}
+</form>
+
+{% if page_obj.paginator.count %}
+  <p class="mb-3 text-muted" id="customer-count">Showing {{ page_obj.start_index }}–{{ page_obj.end_index }} of {{ page_obj.paginator.count }} customer{{ page_obj.paginator.count|pluralize }}{% if q %} matching “{{ q }}”{% endif %}</p>
+{% endif %}
+
+{% if customers %}
+  <div class="overflow-x-auto rounded border border-line bg-white shadow-sm" role="region" aria-labelledby="customers-caption" tabindex="0">
+    <table class="w-full min-w-[44rem] text-left" id="customers">
+      <caption id="customers-caption" class="sr-only">Customers{% if q %} matching “{{ q }}”{% endif %}, by last name</caption>
+      <thead class="bg-mist font-display text-sm uppercase tracking-wider">
+        <tr>
+          <th scope="col" class="px-4 py-3">Name</th>
+          <th scope="col" class="px-4 py-3">Email</th>
+          <th scope="col" class="px-4 py-3">Account</th>
+          <th scope="col" class="px-4 py-3 text-right">Open orders</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-line">
+        {% for customer in customers %}
+          <tr id="customer-{{ customer.pk }}">
+            <th scope="row" class="px-4 py-3"><a href="{% url 'dashboard:customer_detail' customer.pk %}" class="inline-flex min-h-6 items-center font-bold">{{ customer.get_full_name }}</a></th>
+            <td class="px-4 py-3 break-all">{{ customer.email }}</td>
+            <td class="px-4 py-3">{% include "dashboard/_account_status.html" with account=customer %}</td>
+            <td class="px-4 py-3 text-right">{{ customer.open_order_count }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  {% if is_paginated %}
+    <nav aria-label="Customer pages" class="mt-8 flex flex-wrap items-center justify-between gap-3">
+      {% if page_obj.has_previous %}
+        <a href="?{% if q %}q={{ q|urlencode }}&amp;{% endif %}page={{ page_obj.previous_page_number }}" rel="prev" class="btn-outline">{% include "icons/chevron-left.svg" %} Previous<span class="sr-only"> page</span></a>
+      {% else %}
+        <span></span>
+      {% endif %}
+      <p class="font-bold">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</p>
+      {% if page_obj.has_next %}
+        <a href="?{% if q %}q={{ q|urlencode }}&amp;{% endif %}page={{ page_obj.next_page_number }}" rel="next" class="btn-outline">Next<span class="sr-only"> page</span> {% include "icons/chevron-right.svg" %}</a>
+      {% else %}
+        <span></span>
+      {% endif %}
+    </nav>
+  {% endif %}
+{% else %}
+  <p class="card" id="no-customers">{% if q %}No customers match “{{ q }}”.{% else %}There are no customer accounts yet.{% endif %}</p>
+{% endif %}
+{% endblock %}

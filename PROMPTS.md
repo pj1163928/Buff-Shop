@@ -27,6 +27,115 @@ Each entry has this shape:
     - **Outcome:** what was built and what was kept
     - **Deviations:** recommendations overridden, follow-up questions asked
     - **Sideways:** failures, wrong turns, and how they were caught
+## 2026-12-01 — Buff Shop: Phase 14/18, Disable and enable customers
+
+### Prompts
+
+1. The `/implement` skill, given `buff-shop phase 14`.
+2. "Looks good just include the following:" followed by a pasted list of
+   required additions:
+   1. the account change and its AccountStatusChange record must succeed or
+      fail together, in a database transaction, so a failed audit write never
+      leaves an account disabled without a record;
+   2. with the checkbox ticked, disabling, the audit row, order cancels, stock
+      restores and order history must be consistent, and a failed cancel must
+      roll back the whole operation;
+   3. audit records append-only, protected foreign keys so deleting a staff
+      member or customer can't erase history, and strictly read-only in
+      Django admin;
+   4. session invalidation checked: `is_active=False` blocks later requests,
+      explicit deletion works with the configured session backend, and an
+      existing session can't regain access from another browser.
+3. "approved, make it pass and move to next red test" (cycle 1's test
+   approved).
+4. "approved, move to the next red test" (cycle 2's test approved).
+5. "approved, finish the remaining tests and docs" (cycle 3's test approved).
+
+### Summary
+
+- **Outcome:** staff manage customer accounts under `/dashboard/customers/`:
+  a list (customers only, search by name or email, "Active"/"Disabled" in
+  words, open-order counts), a customer page (open orders, the 10 newest
+  orders, the account history), and disable and enable pages, each with a
+  required reason. Disabling sets `is_active = False`, deletes every session
+  the customer has, and leaves open orders alone unless staff tick "Also
+  cancel these open orders", which cancels each one through the normal staff
+  cancel with the disable reason. The account change, the audit row, any
+  cancels (with their stock and order history) and the session deletion are
+  one transaction. Staff can't disable themselves, other staff or the
+  superuser (404 on the pages, `ProtectedAccount` in the service). The seed
+  adds Riley Park, a disabled customer with one history row. 1081 tests pass
+  (987 before; 94 new), 99% coverage. `ruff check` and `ruff format --check`
+  are clean. All 6 acceptance criteria are ticked. Not committed when this
+  entry was written.
+- **Changes:**
+  - `accounts/models.py`: `AccountStatusChange` (user and `changed_by` both
+    PROTECT, action, reason, time), append-only like stock and order history,
+    with DB constraints against a blank reason and a change to your own
+    account; `AccountAction`, `MAX_ACCOUNT_REASON_LENGTH`;
+    `User.objects.customers()`. Migration `0002_account_status_change`.
+  - `accounts/services.py` (new): `disable_customer()` and
+    `enable_customer()`: a conditional UPDATE (customers only, not the actor,
+    not already in that state), the audit row, the optional cancels and the
+    session deletion in one `transaction.atomic()`; `ProtectedAccount`,
+    `AccountUnchanged`, `AccountChangeRefused`, `DisabledAccount`.
+  - `accounts/sessions.py` (new): `end_sessions()` decodes each live session
+    and deletes the user's through the configured engine's `SessionStore`, so
+    `cached_db` clears its cache too. `accounts/checks.py` (new,
+    `accounts.E001`) refuses a session engine that isn't database-backed;
+    `accounts/apps.py` registers it.
+  - `accounts/admin.py`: the account history, view-only (no add, change,
+    delete or bulk delete).
+  - `orders/models.py`: `OPEN_STATUSES` and `Order.objects.open()`.
+  - `dashboard/views.py`, `forms.py`, `urls.py`: `CustomerListView`,
+    `CustomerDetailView`, `CustomerStatusView` with `CustomerDisableView` /
+    `CustomerEnableView`, `customer_or_404()`; `AccountReasonForm`,
+    `DisableCustomerForm`; four named routes. `dashboard/tests/routes.py`
+    registers them.
+  - Templates: `dashboard/customer_list.html`, `customer_detail.html`,
+    `customer_status_form.html`, `_account_status.html`,
+    `_customer_orders.html`; a "Customers" menu link in
+    `dashboard/base.html`. `static/css/site.css` rebuilt.
+  - `demo/seed.py` and `seed_demo`: Riley (`riley@buffshop.test`) disabled by
+    the demo staff account through `disable_customer()`. A rerun now restores
+    each demo customer's status through the services, so the history records
+    it, instead of setting `is_active = True` directly.
+  - Tests: `dashboard/tests/test_customer_rules.py` (the 3 TDD rules),
+    `dashboard/tests/test_customers.py`,
+    `accounts/tests/test_account_status.py`, additions to
+    `accounts/tests/test_admin.py`, `orders/tests/test_models.py` and
+    `demo/tests/test_seed_demo.py`.
+  - Docs: `docs/architecture.md`, `business-rules.md`, `testing.md`,
+    `workflow.md`, `CLAUDE.md` (current state, next step Phase 15), the
+    plan's Phase 14 criteria ticked.
+- **TDD:** three behaviours, one test each: staff can't disable themselves,
+  other staff or the superuser (RED on a 302 from an unscoped scaffold, then
+  GREEN with the customers-only lookup plus the service check); disabling
+  ends sessions and blocks login; open orders are cancelled only when ticked.
+  The last two passed when first run, because the service had been written
+  before them; each was then shown RED by temporarily breaking the service
+  (removing the session deletion; always-cancel and never-cancel), and both
+  were approved on that basis.
+- **Decisions:** "disabled" is Django's `is_active`; staff, the superuser and
+  yourself are 404 on the customer pages; a ticked box cancels every order
+  still open when the disable is saved, and the message names each one; the
+  reason is required and at most 200 characters (the cancel-reason limit);
+  the list has a small name/email search (offered in the brief, not
+  declined); session deletion runs inside the transaction so it rolls back
+  with everything else.
+- **Deviations:** the user approved the plan and added four requirements
+  (atomicity of the account change and audit row, whole-operation rollback
+  when a cancel fails, protected append-only history read-only in admin,
+  session invalidation across backends). All four were built and each has
+  tests.
+- **Sideways:** the session-ending and ticked-box TDD tests didn't start RED,
+  because the service was written ahead of them; this was said up front and
+  covered by mutation checks. Three test mistakes were caught by running
+  them: a chained `is` comparison, and flash messages that stacked up because
+  redirects weren't followed. The seed's status line read "restored" even on
+  a fresh database and was reworded. The seed was checked twice against a
+  scratch database, so the real `db.sqlite3` wasn't touched.
+
 ## 2026-12-01 — Buff Shop: Phase 13/18, Staff product add and edit
 
 ### Prompts

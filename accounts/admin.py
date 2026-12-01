@@ -2,7 +2,7 @@ from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as DjangoUserAdmin
 
 from .forms import AdminSignUpForm, AdminUserChangeForm
-from .models import User
+from .models import AccountStatusChange, User
 
 
 @admin.register(User)
@@ -39,3 +39,22 @@ class UserAdmin(DjangoUserAdmin):
             },
         ),
     )
+
+
+@admin.register(AccountStatusChange)
+class AccountStatusChangeAdmin(admin.ModelAdmin):
+    """View-only. Account history is append-only, written by ``accounts.services`` alone."""
+
+    list_display = ("changed_at", "user", "action", "changed_by", "reason")
+    list_filter = ("action",)
+    search_fields = ("user__email", "changed_by__email", "reason")
+    list_select_related = ("user", "changed_by")
+
+    def has_add_permission(self, request) -> bool:
+        return False
+
+    def has_change_permission(self, request, obj=None) -> bool:
+        return False
+
+    def has_delete_permission(self, request, obj=None) -> bool:
+        return False

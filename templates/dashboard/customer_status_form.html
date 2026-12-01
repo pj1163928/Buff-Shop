@@ -1,0 +1,49 @@
+{% extends "dashboard/base.html" %}
+{% block title %}{% if disabling %}Disable{% else %}Enable{% endif %} {{ customer.get_full_name }} · Customers · Dashboard{% endblock %}
+{% block dashboard_content %}
+<p class="mb-3">
+  <a href="{% url 'dashboard:customer_detail' customer.pk %}" class="inline-flex min-h-6 items-center gap-1 font-bold">{% include "icons/chevron-left.svg" %} Back to {{ customer.get_full_name }}</a>
+</p>
+
+<h1 class="text-3xl uppercase sm:text-4xl">{% if disabling %}Disable{% else %}Enable{% endif %} account</h1>
+<p class="mt-2 break-all text-lg"><strong>{{ customer.get_full_name }}</strong> ({{ customer.email }})</p>
+
+<section class="card mt-6 max-w-2xl" aria-labelledby="form-heading">
+  {% if disabling %}
+    <h2 id="form-heading" class="mb-2 flex items-center gap-2 text-xl">{% include "icons/ban.svg" with class="h-5 w-5" %} Disable this account</h2>
+    <p class="mb-4">They are logged out everywhere straight away and can't log in until the account is enabled again.</p>
+  {% else %}
+    <h2 id="form-heading" class="mb-2 flex items-center gap-2 text-xl">{% include "icons/circle-check.svg" with class="h-5 w-5" %} Enable this account</h2>
+    <p class="mb-4">They can log in again with their existing password. Orders cancelled when the account was disabled stay cancelled.</p>
+  {% endif %}
+
+  <form method="post" novalidate>
+    {% csrf_token %}
+    {% include "includes/form_errors.html" %}
+    {% include "includes/field.html" with field=form.reason %}
+
+    {% if disabling %}
+      <fieldset class="mb-5" id="open-orders-choice">
+        <legend class="mb-2 font-bold">Open orders ({{ open_orders|length }})</legend>
+        {% if open_orders %}
+          <p class="mb-3">Disabling doesn't cancel these unless you tick the box. Leave it unticked to keep them as they are.</p>
+          <ul class="mb-4 divide-y divide-line rounded border border-line" role="list" id="disable-open-orders">
+            {% for order in open_orders %}
+              <li class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-2" id="disable-order-{{ order.order_number }}">
+                <a href="{% url 'dashboard:order_detail' order.order_number %}" class="font-bold">{{ order.order_number }}</a>
+                <span>{% include "orders/_status.html" %} · ${{ order.total }}</span>
+              </li>
+            {% endfor %}
+          </ul>
+          {% include "includes/field.html" with field=form.cancel_open_orders %}
+        {% else %}
+          <p id="no-open-orders">This customer has no open orders.</p>
+        {% endif %}
+      </fieldset>
+      <button type="submit" class="btn-primary" id="disable-button">{% include "icons/ban.svg" %} Disable account</button>
+    {% else %}
+      <button type="submit" class="btn-primary" id="enable-button">{% include "icons/circle-check.svg" %} Enable account</button>
+    {% endif %}
+  </form>
+</section>
+{% endblock %}

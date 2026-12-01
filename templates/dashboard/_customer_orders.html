@@ -1,0 +1,27 @@
+{% comment %}
+A table of one customer's orders for staff.
+Usage: {% include "dashboard/_customer_orders.html" with orders=open_orders caption="…" table_id="…" %}
+{% endcomment %}
+<div class="overflow-x-auto rounded border border-line bg-white shadow-sm" role="region" aria-labelledby="{{ table_id }}-caption" tabindex="0">
+  <table class="w-full min-w-[36rem] text-left" id="{{ table_id }}">
+    <caption id="{{ table_id }}-caption" class="sr-only">{{ caption }}</caption>
+    <thead class="bg-mist font-display text-sm uppercase tracking-wider">
+      <tr>
+        <th scope="col" class="px-4 py-3">Order</th>
+        <th scope="col" class="px-4 py-3">Status</th>
+        <th scope="col" class="px-4 py-3">Placed</th>
+        <th scope="col" class="px-4 py-3 text-right">Total</th>
+      </tr>
+    </thead>
+    <tbody class="divide-y divide-line">
+      {% for order in orders %}
+        <tr id="{{ table_id }}-{{ order.order_number }}">
+          <th scope="row" class="px-4 py-3 whitespace-nowrap"><a href="{% url 'dashboard:order_detail' order.order_number %}" class="inline-flex min-h-6 items-center font-bold">{{ order.order_number }}</a></th>
+          <td class="px-4 py-3">{% include "orders/_status.html" %}</td>
+          <td class="px-4 py-3 whitespace-nowrap"><time datetime="{{ order.placed_at|date:'c' }}">{{ order.placed_at|date:"M j, Y, g:i a" }}</time></td>
+          <td class="px-4 py-3 text-right whitespace-nowrap">${{ order.total }}</td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>

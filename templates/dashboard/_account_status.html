@@ -1,0 +1,9 @@
+{% comment %}
+A customer's account status in words with an icon, never colour alone.
+Usage: {% include "dashboard/_account_status.html" with account=customer %}
+{% endcomment %}
+{% if account.is_active %}
+  <span class="inline-flex items-center gap-1.5 rounded border border-success bg-success-50 px-2 py-0.5 text-sm font-bold whitespace-nowrap text-success">{% include "icons/circle-check.svg" %}<span>Active</span></span>
+{% else %}
+  <span class="inline-flex items-center gap-1.5 rounded border border-charcoal bg-white px-2 py-0.5 text-sm font-bold whitespace-nowrap text-charcoal">{% include "icons/ban.svg" %}<span>Disabled</span></span>
+{% endif %}

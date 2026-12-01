@@ -4,6 +4,7 @@ import uuid
 
 from django import forms
 
+from accounts.models import MAX_ACCOUNT_REASON_LENGTH
 from catalog.forms import ProductImageField
 from catalog.models import Product
 from orders.models import OrderStatus
@@ -315,4 +316,45 @@ class ProductCreateForm(ProductForm):
             "min_value": "Enter 0 or more.",
             "max_value": f"Enter at most {MAX_STOCK_CHANGE:,}.",
         },
+    )
+
+
+# --- Customer accounts -------------------------------------------------------------
+
+
+class AccountReasonForm(forms.Form):
+    """Enable a customer's account: the reason, recorded in the account history."""
+
+    reason_label = "Reason for enabling"
+    reason_help = (
+        "Recorded in the customer's account history with your name. "
+        f"At most {MAX_ACCOUNT_REASON_LENGTH} characters."
+    )
+
+    reason = forms.CharField(
+        max_length=MAX_ACCOUNT_REASON_LENGTH,
+        widget=forms.Textarea(attrs={"rows": 3}),
+        # CharField strips spaces first, so a blank reason counts as missing.
+        error_messages={"required": "Enter a reason. It is recorded in the account history."},
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["reason"].label = self.reason_label
+        self.fields["reason"].help_text = self.reason_help
+
+
+class DisableCustomerForm(AccountReasonForm):
+    """Disable a customer's account: the reason, and whether to cancel their open orders."""
+
+    reason_label = "Reason for disabling"
+    reason_help = (
+        "Recorded in the customer's account history with your name. If you also "
+        "cancel their open orders, the customer sees it on each one as "
+        f"“Cancelled by store: …”. At most {MAX_ACCOUNT_REASON_LENGTH} characters."
+    )
+
+    cancel_open_orders = forms.BooleanField(
+        label="Also cancel these open orders (their stock goes back on the shelf)",
+        required=False,
     )

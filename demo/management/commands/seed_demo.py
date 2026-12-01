@@ -1,7 +1,7 @@
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
-from demo.seed import CART_EMAIL, LOCKOUT_DEMO_EMAIL, seed_demo
+from demo.seed import CART_EMAIL, DISABLED_DEMO_EMAIL, LOCKOUT_DEMO_EMAIL, seed_demo
 
 
 class Command(BaseCommand):
@@ -64,6 +64,15 @@ class Command(BaseCommand):
         for account, status, password_works in report.accounts:
             shown = account.password if password_works else "(not shown)"
             self.stdout.write(f"  {account.role:<9}  {account.email:<22}  {shown:<22}  {status}")
+        self.stdout.write(
+            f"Disabled-account demo: {DISABLED_DEMO_EMAIL} is disabled, so logging in fails "
+            "with the usual error (its account history is on its dashboard customer page)."
+        )
+        if report.account_status_changes:
+            self.stdout.write(
+                "Account status changes (recorded in the account history): "
+                f"{', '.join(report.account_status_changes)}."
+            )
         if report.lockouts_cleared:
             self.stdout.write(f"Login lockouts cleared: {', '.join(report.lockouts_cleared)}.")
         self.stdout.write(

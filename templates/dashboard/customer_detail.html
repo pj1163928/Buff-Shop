@@ -1,0 +1,75 @@
+{% extends "dashboard/base.html" %}
+{% block title %}{{ customer.get_full_name }} · Customers · Dashboard{% endblock %}
+{% block dashboard_content %}
+<p class="mb-3">
+  <a href="{% url 'dashboard:customer_list' %}" class="inline-flex min-h-6 items-center gap-1 font-bold">{% include "icons/chevron-left.svg" %} All customers</a>
+</p>
+
+<div class="mb-6 flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
+  <div>
+    <h1 class="text-3xl uppercase sm:text-4xl">{{ customer.get_full_name }}</h1>
+    <p class="mt-2 break-all text-muted">{{ customer.email }} · joined <time datetime="{{ customer.date_joined|date:'c' }}">{{ customer.date_joined|date:"M j, Y" }}</time></p>
+    <p class="mt-2 flex items-center gap-2">Account: <span id="account-status">{% include "dashboard/_account_status.html" with account=customer %}</span></p>
+  </div>
+  <div id="account-action">
+    {% if customer.is_active %}
+      <a href="{% url 'dashboard:customer_disable' customer.pk %}" class="btn-outline">{% include "icons/ban.svg" %} Disable account</a>
+    {% else %}
+      <a href="{% url 'dashboard:customer_enable' customer.pk %}" class="btn-primary">{% include "icons/circle-check.svg" %} Enable account</a>
+    {% endif %}
+  </div>
+</div>
+
+{% if not customer.is_active %}
+  <p class="card mb-6" id="disabled-note">This account is disabled: the customer can't log in. Their orders are shown below as they are.</p>
+{% endif %}
+
+<section class="mb-8" aria-labelledby="open-heading">
+  <h2 id="open-heading" class="mb-3 flex items-center gap-2 text-2xl">{% include "icons/receipt.svg" with class="h-5 w-5" %} Open orders ({{ open_orders|length }})</h2>
+  {% if open_orders %}
+    {% include "dashboard/_customer_orders.html" with orders=open_orders caption="Open orders, oldest first" table_id="open-orders" %}
+  {% else %}
+    <p class="card" id="no-open-orders">No open orders.</p>
+  {% endif %}
+</section>
+
+<section class="mb-8" aria-labelledby="recent-heading">
+  <h2 id="recent-heading" class="mb-1 text-2xl">Recent orders</h2>
+  <p class="mb-3 text-muted">{% if order_count > recent_orders|length %}The newest {{ recent_orders|length }} of {{ order_count }} orders.{% else %}{{ order_count }} order{{ order_count|pluralize }} in total, newest first.{% endif %}</p>
+  {% if recent_orders %}
+    {% include "dashboard/_customer_orders.html" with orders=recent_orders caption="Recent orders, newest first" table_id="recent-orders" %}
+  {% endif %}
+</section>
+
+<section aria-labelledby="history-heading">
+  <h2 id="history-heading" class="mb-1 flex items-center gap-2 text-2xl">{% include "icons/clock-rotate-left.svg" with class="h-5 w-5" %} Account history</h2>
+  <p class="mb-3 text-muted">Newest first · every disable and enable, with who did it and why.</p>
+  {% if history %}
+    <div class="overflow-x-auto rounded border border-line bg-white shadow-sm" role="region" aria-labelledby="account-history-caption" tabindex="0">
+      <table class="w-full min-w-[40rem] text-left" id="account-history">
+        <caption id="account-history-caption" class="sr-only">Account history for {{ customer.get_full_name }}, newest first</caption>
+        <thead class="bg-mist font-display text-sm uppercase tracking-wider">
+          <tr>
+            <th scope="col" class="px-4 py-3">When</th>
+            <th scope="col" class="px-4 py-3">Action</th>
+            <th scope="col" class="px-4 py-3">By</th>
+            <th scope="col" class="px-4 py-3">Reason</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-line">
+          {% for change in history %}
+            <tr id="account-change-{{ change.pk }}">
+              <th scope="row" class="px-4 py-3 font-normal whitespace-nowrap"><time datetime="{{ change.changed_at|date:'c' }}">{{ change.changed_at|date:"M j, Y, g:i a" }}</time></th>
+              <td class="px-4 py-3"><strong>{{ change.get_action_display }}</strong></td>
+              <td class="px-4 py-3">{{ change.changed_by.get_full_name }}</td>
+              <td class="px-4 py-3">{{ change.reason }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="card" id="no-account-history">This account has never been disabled.</p>
+  {% endif %}
+</section>
+{% endblock %}

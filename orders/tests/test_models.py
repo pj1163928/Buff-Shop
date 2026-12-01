@@ -9,7 +9,7 @@ from PIL import Image
 
 from orders import codes
 from orders.codes import PICKUP_CODE_ALPHABET, format_pickup_code, new_pickup_code
-from orders.models import OrderNumberSequence, format_order_number
+from orders.models import Order, OrderNumberSequence, OrderStatus, format_order_number
 from orders.qr import qr_png
 from orders.tests.factories import OrderFactory, OrderLineFactory
 
@@ -83,3 +83,13 @@ def test_qr_png_is_a_square_image_big_enough_for_a_webcam():
     image = Image.open(io.BytesIO(qr_png("K7F-29Q")))
     assert image.format == "PNG"
     assert image.size == (290, 290)  # 21 modules + 2 × 4 border, at 10 px each
+
+
+@pytest.mark.django_db
+def test_open_orders_are_placed_preparing_and_ready():
+    orders = {status: OrderFactory(status=status) for status in OrderStatus}
+    assert set(Order.objects.open()) == {
+        orders[OrderStatus.PLACED],
+        orders[OrderStatus.PREPARING],
+        orders[OrderStatus.READY],
+    }

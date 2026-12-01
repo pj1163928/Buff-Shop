@@ -41,4 +41,16 @@ urlpatterns = [
     ),
     path("pickup/", views.PickupView.as_view(), name="pickup"),
     path("pickup/confirm/", views.PickupConfirmView.as_view(), name="pickup_confirm"),
+    path("customers/", views.CustomerListView.as_view(), name="customer_list"),
+    path("customers/<int:pk>/", views.CustomerDetailView.as_view(), name="customer_detail"),
+    path(
+        "customers/<int:pk>/disable/",
+        views.CustomerDisableView.as_view(),
+        name="customer_disable",
+    ),
+    path(
+        "customers/<int:pk>/enable/",
+        views.CustomerEnableView.as_view(),
+        name="customer_enable",
+    ),
 ]

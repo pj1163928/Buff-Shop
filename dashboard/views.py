@@ -1,8 +1,9 @@
 from django.contrib import messages
 from django.core.paginator import Paginator
-from django.db.models import Count, Sum
+from django.db.models import Count, Q, Sum
 from django.http import HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect
+from django.template.defaultfilters import pluralize
 from django.template.response import TemplateResponse
 from django.urls import reverse
 from django.utils.decorators import method_decorator
@@ -11,9 +12,11 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.generic import CreateView, DetailView, ListView, TemplateView, UpdateView
 
+from accounts.models import User
+from accounts.services import AccountUnchanged, disable_customer, enable_customer
 from catalog.models import Product
 from catalog.services import create_product, update_product
-from orders.models import Order, OrderStatus
+from orders.models import OPEN_STATUSES, Order, OrderStatus
 from orders.services import (
     HandoverRefused,
     PickupOutcome,
@@ -29,6 +32,8 @@ from stock.services import DuplicateSubmission, InsufficientStock, change_stock
 from .access import StaffRequiredMixin
 from .forms import (
     STOCK_FORMS,
+    AccountReasonForm,
+    DisableCustomerForm,
     OrderActionForm,
     PickupCodeForm,
     ProductCreateForm,
@@ -509,3 +514,177 @@ class PickupConfirmView(StaffRequiredMixin, PickupResultMixin, View):
             return TemplateResponse(request, self.partial_template_name, context)
         messages.success(request, message)
         return redirect("dashboard:pickup")
+
+
+# --- Customer accounts -----------------------------------------------------------------
+
+
+class CustomerListView(StaffRequiredMixin, ListView):
+    """Every customer account (never staff or the superuser), by name, 25 per page.
+
+    ``?q=`` narrows it to customers whose first name, last name or email
+    contain every word typed.
+    """
+
+    template_name = "dashboard/customer_list.html"
+    context_object_name = "customers"
+    paginate_by = 25
+
+    def get_search(self) -> str:
+        return self.request.GET.get("q", "").strip()[:MAX_CUSTOMER_SEARCH_LENGTH]
+
+    def get_queryset(self):
+        customers = User.objects.customers().annotate(
+            open_order_count=Count("orders", filter=Q(orders__status__in=OPEN_STATUSES))
+        )
+        for word in self.get_search().split():
+            customers = customers.filter(
+                Q(first_name__icontains=word)
+                | Q(last_name__icontains=word)
+                | Q(email__icontains=word)
+            )
+        return customers.order_by("last_name", "first_name", "email")
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context["q"] = self.get_search()
+        return context
+
+
+MAX_CUSTOMER_SEARCH_LENGTH = 100
+
+
+def customer_or_404(request, pk: int) -> User:
+    """A customer account, looked up for staff. Never the staff member's own,
+    another staff member's or the superuser's: those are 404 here.
+    """
+    return get_object_or_404(User.objects.customers().exclude(pk=request.user.pk), pk=pk)
+
+
+class CustomerDetailView(StaffRequiredMixin, TemplateView):
+    """One customer for staff: details, account status, open orders, recent
+    orders, and the account history (every disable and enable), newest first.
+    """
+
+    template_name = "dashboard/customer_detail.html"
+    recent_order_count = 10
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        customer = customer_or_404(self.request, self.kwargs["pk"])
+        orders = Order.objects.filter(user=customer).prefetch_related("lines")
+        context.update(
+            customer=customer,
+            open_orders=orders.open().order_by("placed_at", "pk"),
+            recent_orders=orders.order_by("-placed_at", "-pk")[: self.recent_order_count],
+            order_count=orders.count(),
+            history=customer.account_status_changes.select_related("changed_by"),
+        )
+        return context
+
+
+class CustomerStatusView(StaffRequiredMixin, TemplateView):
+    """Shared by the disable and enable pages: GET shows the form, POST makes the change.
+
+    A customer already in the state the page offers goes back to their page
+    with a message, and nothing changes.
+    """
+
+    template_name = "dashboard/customer_status_form.html"
+    form_class = AccountReasonForm
+    disabling: bool
+
+    def setup(self, request, *args, **kwargs):
+        super().setup(request, *args, **kwargs)
+        self.customer = None
+
+    def get_customer(self) -> User:
+        if self.customer is None:
+            self.customer = customer_or_404(self.request, self.kwargs["pk"])
+        return self.customer
+
+    def already_message(self, customer: User) -> str:
+        state = "disabled" if self.disabling else "enabled"
+        return f"{customer.get_full_name()}'s account is already {state}. Nothing was changed."
+
+    def back_to(self, customer: User):
+        return redirect("dashboard:customer_detail", pk=customer.pk)
+
+    def get(self, request, *args, **kwargs):
+        customer = self.get_customer()
+        if customer.is_active != self.disabling:
+            messages.info(request, self.already_message(customer))
+            return self.back_to(customer)
+        return self.render_to_response(self.get_context_data(form=self.form_class()))
+
+    def post(self, request, *args, **kwargs):
+        customer = self.get_customer()
+        form = self.form_class(request.POST)
+        if not form.is_valid():
+            return self.render_to_response(self.get_context_data(form=form))
+        try:
+            message = self.change(customer, form)
+        except AccountUnchanged:
+            messages.info(request, self.already_message(customer))
+        except (TransitionRefused, ValueError) as refused:
+            messages.error(request, f"Nothing was changed: {refused}")
+        else:
+            messages.success(request, message)
+        return self.back_to(customer)
+
+    def change(self, customer: User, form) -> str:
+        """Make the change; return the success message."""
+        raise NotImplementedError
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        customer = self.get_customer()
+        context.update(customer=customer, disabling=self.disabling)
+        if self.disabling:
+            context["open_orders"] = (
+                Order.objects.open()
+                .filter(user=customer)
+                .prefetch_related("lines")
+                .order_by("placed_at", "pk")
+            )
+        return context
+
+
+class CustomerDisableView(CustomerStatusView):
+    """Disable a customer: required reason, and an unticked "cancel open orders too" box."""
+
+    form_class = DisableCustomerForm
+    disabling = True
+
+    def change(self, customer, form):
+        result = disable_customer(
+            customer,
+            by=self.request.user,
+            reason=form.cleaned_data["reason"],
+            cancel_open_orders=form.cleaned_data["cancel_open_orders"],
+        )
+        message = f"{customer.get_full_name()}'s account is disabled and they are logged out."
+        if result.cancelled_orders:
+            numbers = ", ".join(str(order) for order in result.cancelled_orders)
+            count = len(result.cancelled_orders)
+            message += (
+                f" {count} open order{pluralize(count)} cancelled, stock put back: {numbers}."
+            )
+        else:
+            open_count = Order.objects.open().filter(user=customer).count()
+            if open_count:
+                message += (
+                    f" {open_count} open order{pluralize(open_count)} "
+                    f"left as {pluralize(open_count, 'it is,they are')}."
+                )
+        return message
+
+
+class CustomerEnableView(CustomerStatusView):
+    """Enable a disabled customer again, with a required reason."""
+
+    disabling = False
+
+    def change(self, customer, form):
+        enable_customer(customer, by=self.request.user, reason=form.cleaned_data["reason"])
+        return f"{customer.get_full_name()}'s account is enabled. They can log in again."

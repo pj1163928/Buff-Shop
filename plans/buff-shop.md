@@ -498,12 +498,12 @@ Staff disable or re-enable customer accounts from `/dashboard/customers/`, with 
 
 ### Acceptance criteria
 
-- [ ] After disabling, the customer's existing session is gone on their next request, and they can't log in.
-- [ ] With the checkbox unticked, open orders stay as they were. With it ticked, they are cancelled with the reason, and stock is restored.
-- [ ] Disable and enable each write an audit row with actor, time, action and reason. A missing reason is refused.
-- [ ] Attempts to disable self, staff or the superuser are refused on the server, not just hidden in the page.
-- [ ] New dashboard routes pass the persistent access test.
-- [ ] `seed_demo` includes one disabled customer with an audit row.
+- [x] After disabling, the customer's existing session is gone on their next request, and they can't log in.
+- [x] With the checkbox unticked, open orders stay as they were. With it ticked, they are cancelled with the reason, and stock is restored.
+- [x] Disable and enable each write an audit row with actor, time, action and reason. A missing reason is refused.
+- [x] Attempts to disable self, staff or the superuser are refused on the server, not just hidden in the page.
+- [x] New dashboard routes pass the persistent access test.
+- [x] `seed_demo` includes one disabled customer with an audit row.
 
 ### TDD
 

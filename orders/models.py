@@ -72,6 +72,10 @@ class OrderNumberSequence(models.Model):
         return cls.objects.values_list("last_number", flat=True).get(year=year)
 
 
+# Not yet collected or cancelled.
+OPEN_STATUSES = (OrderStatus.PLACED, OrderStatus.PREPARING, OrderStatus.READY)
+
+
 class OrderQuerySet(models.QuerySet):
     def for_user(self, user) -> "OrderQuerySet":
         """Only ``user``'s orders. Every customer order lookup starts here."""
@@ -80,6 +84,10 @@ class OrderQuerySet(models.QuerySet):
     def placed(self) -> "OrderQuerySet":
         """Orders in Placed: new orders that staff haven't started yet ("Orders (N)")."""
         return self.filter(status=OrderStatus.PLACED)
+
+    def open(self) -> "OrderQuerySet":
+        """Orders still in progress: Placed, Preparing or Ready for Pick Up."""
+        return self.filter(status__in=OPEN_STATUSES)
 
 
 class Order(models.Model):

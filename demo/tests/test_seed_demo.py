@@ -12,7 +12,8 @@ from django.test import Client
 from django.urls import reverse
 from PIL import Image
 
-from accounts.models import User
+from accounts.models import AccountAction, AccountStatusChange, User
+from accounts.services import disable_customer, enable_customer
 from catalog.images import validate_product_image
 from catalog.models import Product, StockStatus, stock_status
 from demo.seed import (
@@ -20,11 +21,15 @@ from demo.seed import (
     DEMO_IMAGE_DIR,
     DEMO_ORDERS,
     DEMO_PRODUCTS,
+    DISABLED_DEMO_EMAIL,
+    DISABLED_DEMO_REASON,
     LOCKOUT_DEMO_EMAIL,
+    REENABLED_DEMO_REASON,
     STORE_CANCEL_REASON,
     demo_order_units,
     stock_history_for,
 )
+from orders.models import Order
 from stock.models import ORDER_KINDS, MovementKind, StockMovement
 
 pytestmark = pytest.mark.django_db
@@ -48,7 +53,7 @@ def test_seed_creates_demo_accounts_with_the_right_roles():
     customers = User.objects.filter(is_staff=False, email__endswith="@buffshop.test")
     assert owner.is_superuser and owner.is_staff
     assert staff.is_staff and not staff.is_superuser
-    assert customers.count() == 3
+    assert customers.count() == 4
     for account in DEMO_ACCOUNTS:
         assert User.objects.get(email=account.email).check_password(account.password)
 
@@ -697,3 +702,70 @@ def test_seed_leaves_other_lockouts_alone():
     _lock("someone.else@buffs.wtamu.edu")
     seed()
     assert AccessAttempt.objects.filter(username="someone.else@buffs.wtamu.edu").exists()
+
+
+# --- The disabled customer ----------------------------------------------------------
+
+
+def test_seed_disables_one_customer_with_an_account_history_row():
+    out = seed()
+    riley = User.objects.get(email=DISABLED_DEMO_EMAIL)
+    assert not riley.is_active and not riley.is_staff
+    [change] = AccountStatusChange.objects.all()
+    assert (change.user, change.action, change.reason, change.changed_by.email) == (
+        riley,
+        AccountAction.DISABLED,
+        DISABLED_DEMO_REASON,
+        STAFF.email,
+    )
+    assert not riley.orders.exists()
+    assert f"Disabled-account demo: {DISABLED_DEMO_EMAIL} is disabled" in out
+    # Every other demo account is active.
+    others = User.objects.filter(email__endswith="@buffshop.test").exclude(pk=riley.pk)
+    assert all(user.is_active for user in others)
+
+
+def test_the_disabled_customer_cannot_log_in():
+    seed()
+    account = next(a for a in DEMO_ACCOUNTS if a.email == DISABLED_DEMO_EMAIL)
+    response = Client().post(
+        reverse("accounts:login"), {"username": account.email, "password": account.password}
+    )
+    assert response.status_code == 200
+    assert "The email or password is incorrect. Please try again." in response.content.decode()
+
+
+def test_rerun_writes_no_more_account_history():
+    seed()
+    out = seed()
+    assert AccountStatusChange.objects.count() == 1
+    assert "Account status changes" not in out
+
+
+def test_rerun_restores_demo_statuses_through_the_account_history():
+    seed()
+    staff = User.objects.get(email=STAFF.email)
+    alex = User.objects.get(email=ALEX.email)
+    riley = User.objects.get(email=DISABLED_DEMO_EMAIL)
+    order_states = list(Order.objects.values_list("pk", "status"))
+    disable_customer(alex, by=staff, reason="Testing during the demo")
+    enable_customer(riley, by=staff, reason="Testing during the demo")
+
+    out = seed()
+
+    alex.refresh_from_db()
+    riley.refresh_from_db()
+    assert alex.is_active and not riley.is_active
+    latest = {c.user: c for c in AccountStatusChange.objects.all()[:2]}
+    assert (latest[alex].action, latest[alex].reason) == (
+        AccountAction.ENABLED,
+        REENABLED_DEMO_REASON,
+    )
+    assert (latest[riley].action, latest[riley].reason) == (
+        AccountAction.DISABLED,
+        DISABLED_DEMO_REASON,
+    )
+    assert AccountStatusChange.objects.count() == 5
+    assert f"{ALEX.email} enabled again" in out and f"{DISABLED_DEMO_EMAIL} disabled" in out
+    # The seed never cancels orders when it disables.
+    assert list(Order.objects.values_list("pk", "status")) == order_states

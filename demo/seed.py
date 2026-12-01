@@ -51,6 +51,15 @@ Safe to run repeatedly. What a second run does:
   define ``DEMO_PICKUP_CODE`` (only ``config/settings/dev.py`` does), so no one
   misconfigured flag can bring a known code into production. It is applied
   only when that order is created, and never if another order already has it.
+* **Account status:** Riley (``DISABLED_DEMO_EMAIL``) is a disabled customer.
+  The demo staff account disables Riley through the real
+  ``disable_customer()``, which writes the account history row. Every run
+  puts each demo customer back to their demo status through the real
+  ``disable_customer()`` / ``enable_customer()``, by the demo staff account
+  with a reason saying so, so the account history never misses a change: a
+  customer disabled during a demo is enabled again, and Riley is disabled
+  again if enabled. A customer already in their demo status is left alone,
+  so a plain rerun writes no history. Orders are never cancelled by it.
 * **Login lockouts:** every demo account's login lockout (django-axes failed
   attempts) is cleared, so the lockout demo can be run again straight away.
   Jordan (``LOCKOUT_DEMO_EMAIL``) is the customer for the lockout and
@@ -71,6 +80,7 @@ from django.db import transaction
 
 from accounts.lockout import clear_lockout
 from accounts.models import User
+from accounts.services import disable_customer, enable_customer
 from cart.models import Cart, CartLine
 from catalog.models import Category, Product
 from orders.codes import is_valid_pickup_code
@@ -95,6 +105,8 @@ class DemoAccount:
     first_name: str
     last_name: str
     role: str  # "superuser", "staff" or "customer"
+    # Customers only: the account is disabled by the demo staff account.
+    disabled: bool = False
 
 
 DEMO_ACCOUNTS: list[DemoAccount] = [
@@ -103,6 +115,14 @@ DEMO_ACCOUNTS: list[DemoAccount] = [
     DemoAccount("alex@buffshop.test", "Customer-Demo-Pass-26", "Alex", "Rivera", "customer"),
     DemoAccount("sam@buffshop.test", "Customer-Demo-Pass-26", "Sam", "Chen", "customer"),
     DemoAccount("jordan@buffshop.test", "Customer-Demo-Pass-26", "Jordan", "Lee", "customer"),
+    DemoAccount(
+        "riley@buffshop.test",
+        "Customer-Demo-Pass-26",
+        "Riley",
+        "Park",
+        "customer",
+        disabled=True,
+    ),
 ]
 
 
@@ -146,6 +166,10 @@ STAFF_EMAIL = next(a.email for a in DEMO_ACCOUNTS if a.role == "staff")
 # The customer to lock out, and to reset the password of, in the demo. Not
 # Alex (the filled cart) or Sam (the Ready order for the pickup demo).
 LOCKOUT_DEMO_EMAIL = "jordan@buffshop.test"
+# The disabled customer, with no orders: logging in shows the generic error.
+DISABLED_DEMO_EMAIL = next(a.email for a in DEMO_ACCOUNTS if a.disabled)
+DISABLED_DEMO_REASON = "Placed several orders and never collected them. Call the shop to discuss."
+REENABLED_DEMO_REASON = "Enabled again by seed_demo, so the demo logins work."
 
 # Openly licensed placeholder photos, 800 x 600 JPEGs. Credits: images/CREDITS.md.
 DEMO_IMAGE_DIR = Path(__file__).resolve().parent / "images"
@@ -460,6 +484,8 @@ class SeedReport:
     known_code_order: str = ""
     # Demo accounts whose login lockout this run cleared.
     lockouts_cleared: list[str] = field(default_factory=list)
+    # Demo customers disabled or enabled by this run, in words.
+    account_status_changes: list[str] = field(default_factory=list)
 
 
 def _still_has_demo_password(user: User, account: DemoAccount) -> bool:
@@ -498,10 +524,31 @@ def _seed_account(account: DemoAccount) -> tuple[str, bool]:
     user.first_name = account.first_name
     user.last_name = account.last_name
     user.is_staff = account.role == "staff"
-    user.is_active = True
+    if account.role == "staff":
+        user.is_active = True
+    # A customer's status changes only through _seed_account_status(), which
+    # records it in the account history.
     user.set_password(account.password)
     user.save()
     return status, True
+
+
+def _seed_account_status(account: DemoAccount, staff: User) -> str:
+    """Put a demo customer back to their demo status through the real services.
+
+    Returns what changed in words, or "" if nothing did. Each change writes an
+    account history row by the demo staff account.
+    """
+    if account.role != "customer":
+        return ""
+    user = User.objects.customers().filter(email=account.email).first()
+    if user is None or user.is_active != account.disabled:
+        return ""
+    if account.disabled:
+        disable_customer(user, by=staff, reason=DISABLED_DEMO_REASON)
+        return f"{account.email} disabled"
+    enable_customer(user, by=staff, reason=REENABLED_DEMO_REASON)
+    return f"{account.email} enabled again"
 
 
 def _attach_demo_photo(product: Product, item: DemoProduct) -> bool:
@@ -652,6 +699,9 @@ def seed_demo() -> SeedReport:
             if clear_lockout(account.email):
                 report.lockouts_cleared.append(account.email)
         staff = User.objects.get(email=STAFF_EMAIL)
+        for account in DEMO_ACCOUNTS:
+            if changed := _seed_account_status(account, staff):
+                report.account_status_changes.append(changed)
 
         for item in DEMO_PRODUCTS:
             category, _ = Category.objects.get_or_create(name=item.category)
