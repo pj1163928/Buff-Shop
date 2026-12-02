@@ -39,6 +39,11 @@ urlpatterns = [
         views.OrderCancelView.as_view(),
         name="order_cancel",
     ),
+    path(
+        "orders/<order_number:order_number>/override/",
+        views.OrderOverrideView.as_view(),
+        name="order_override",
+    ),
     path("pickup/", views.PickupView.as_view(), name="pickup"),
     path("pickup/confirm/", views.PickupConfirmView.as_view(), name="pickup_confirm"),
     path("customers/", views.CustomerListView.as_view(), name="customer_list"),
@@ -58,4 +63,7 @@ urlpatterns = [
     path("alerts/snooze/", views.AlertSnoozeView.as_view(), name="alerts_snooze"),
     path("alerts/resume/", views.AlertResumeView.as_view(), name="alerts_resume"),
     path("analytics/", views.AnalyticsView.as_view(), name="analytics"),
+    path("staff/", views.StaffListView.as_view(), name="staff_list"),
+    path("staff/new/", views.StaffCreateView.as_view(), name="staff_create"),
+    path("staff/<int:pk>/remove/", views.StaffRemoveView.as_view(), name="staff_remove"),
 ]

@@ -27,6 +27,122 @@ Each entry has this shape:
     - **Outcome:** what was built and what was kept
     - **Deviations:** recommendations overridden, follow-up questions asked
     - **Sideways:** failures, wrong turns, and how they were caught
+## 2026-12-01 — Buff Shop: Phase 17/18, Superuser override and staff management
+
+### Prompts
+
+1. The `/implement` skill, given `buff-shop phase 17`.
+2. "Approved, go ahead with your recommendation also include the following:"
+   followed by a pasted list:
+   1. Transaction safety: make the override atomic; lock the order with
+      `select_for_update()` inside a transaction; status change, history
+      and stock restore all succeed or all roll back, so simultaneous
+      overrides can't restore stock twice; send Ready emails through
+      `transaction.on_commit()`.
+   2. Protect pickup verification records: when overriding out of Picked
+      Up, keep the original pickup record, its time and staff member;
+      invalidate the used pickup credentials; require fresh credentials if
+      the order can be collected again; never rewrite history.
+   3. Protect internal override reasons: keep the internal reason apart
+      from the customer-facing cancellation message; the customer gets a
+      standard message unless a customer-facing one is given.
+   4. Staff management security, at both the service and view levels:
+      active superusers only; no removing your own or another superuser's
+      rights; removal keeps the account, orders and staff history; existing
+      customer accounts can't be overwritten; POST and CSRF for every
+      change; structured audit logs (acting superuser, account, action,
+      time), no audit table needed.
+3. "Approved, go ahead with the concurrency test instead, move to next red
+   test" (TDD cycle 1 test approved, and the concurrency test accepted in
+   place of `select_for_update()`).
+4. "Approved, go ahead with the rest of the phase" (TDD cycles 1–3 accepted).
+
+### Summary
+
+- **Outcome:** Phase 17 built. The superuser can override an order's status
+  from its staff page through the transition table: any status except out of
+  Cancelled and never into Picked Up, with a required staff-only reason,
+  logged as an override, restoring stock once into Cancelled, and giving the
+  order a new pickup code when it leaves Picked Up for an open status. The
+  superuser has `/dashboard/staff/` to add staff accounts and remove staff
+  rights, with structured `accounts.staff` log lines. `seed_demo` adds an
+  11th order that the owner overrides from Picked Up to Cancelled.
+  1402 tests pass (99% line coverage); `ruff check` and
+  `ruff format --check` clean. `seed_demo` was run twice on a throwaway
+  database: 11 orders and one override on the first run, nothing new on
+  the second.
+- **Changes:**
+  - `orders/transitions.py` — `Actor.OVERRIDE`; the table is built from the
+    normal moves plus the override rows (from Placed, Preparing, Ready or
+    Picked Up to any other of Placed, Preparing, Ready or Cancelled).
+  - `orders/services.py` — `change_status()` takes `Actor.OVERRIDE` (active
+    superuser only, reason required) and `customer_message` (only with an
+    override into Cancelled; the internal reason never reaches the
+    customer); draws a new pickup code inside the transaction when an order
+    leaves Picked Up for an open status; `_apply_status_change()` marks the
+    history row `is_override`.
+  - `accounts/services.py` — `create_staff()`, `remove_staff()`,
+    `EmailInUse`, `NotStaff`, `StaffAction`, and the after-commit structured
+    log line (ids only).
+  - `dashboard/forms.py` — `OverrideForm`, `StaffCreateForm`.
+  - `dashboard/views.py`, `dashboard/urls.py`, `dashboard/tests/routes.py` —
+    `OrderOverrideView`, `StaffListView`, `StaffCreateView`,
+    `StaffRemoveView` (all `SuperuserRequiredMixin`), `override_targets()`,
+    and the override form in `staff_order_context()`; four superuser-only
+    routes registered with the access test.
+  - `templates/dashboard/order_detail.html` — the "Override status" panel
+    (superuser only) and the "Override" label in the history.
+  - `templates/dashboard/staff_list.html`, `staff_form.html`,
+    `staff_remove.html` — new; `base.html` and `home.html` — the "Staff"
+    link for the superuser only.
+  - `demo/seed.py` — `Actor.OVERRIDE` demo moves, `OVERRIDE_CANCEL` and
+    Alex's 11th order, skipped if there's no active demo superuser.
+  - Tests: `dashboard/tests/test_override_rules.py` (TDD),
+    `orders/tests/test_override.py`, `orders/tests/test_override_concurrency.py`,
+    `dashboard/tests/test_override.py`, `accounts/tests/test_staff_management.py`,
+    `dashboard/tests/test_staff.py`; updated `orders/tests/test_status_rules.py`,
+    `test_change_status.py`, `test_ready_email.py`,
+    `dashboard/tests/test_orders.py` (seed counts) and
+    `demo/tests/test_seed_demo.py`.
+  - `static/css/site.css` — rebuilt.
+  - Docs: `docs/business-rules.md` (new "Superuser override" section, staff
+    accounts), `docs/architecture.md` (URLs, functions, views),
+    `docs/testing.md`, `docs/workflow.md` (the seed), `CLAUDE.md` (state,
+    next step); plan criteria ticked.
+- **TDD:** the plan's three behaviours. (1) superuser only and reason
+  required, one history row marked as an override: a real RED, made GREEN
+  by the table rows, the superuser check, the reason check and
+  `is_override`. (2) nothing leaves Cancelled and (3) into Cancelled
+  restores stock once: both passed on their first run, because cycle 1's
+  table and Phase 7's cancel path already covered them. Each was checked by
+  deliberately breaking the code (letting the override leave Cancelled;
+  skipping the stock restore; dropping the conditional UPDATE): the tests
+  failed every time, and the code was restored.
+- **Decisions:** the override can't move an order into Picked Up, keeping
+  CLAUDE.md's rule that only pickup verification reaches it (approved). The
+  override goes through the transition table as its own actor. A
+  cancel override from Picked Up keeps the old code, which is refused as
+  "Cancelled"; any other move out of Picked Up gets a new code. Staff pages
+  only add *new* accounts; restoring rights to an existing account is done
+  in `/admin/`. Removing staff rights doesn't end sessions: the role is read
+  on every request, so the next request is refused. Audit log lines carry
+  ids only (no email), matching the existing logging rule.
+- **Deviations:** the pasted list asked for `select_for_update()`. It wasn't
+  added: SQLite ignores it and CLAUDE.md forbids relying on it. The
+  existing IMMEDIATE transaction and conditional UPDATE do the job, and the
+  user accepted a concurrency test (four simultaneous override cancels
+  restore stock once) in its place.
+- **Sideways:** adding a new actor made 25 older tests fail, because they
+  loop over every allowed move with a staff user and no reason. They were
+  repaired by passing a superuser for overrides and adding the override
+  rows to the table test's own copy of the agreed moves. The access walk
+  caught that `FormView` also accepts PUT on the add-staff page, so it was
+  limited to GET and POST. Two loose assertions in the staff service tests
+  were tightened after review. The first full run had one failure: the
+  staff order list test still expected the seed's old counts ("All (10)",
+  "Cancelled (2)"), which had been missed when the seed tests were updated.
+  It was updated to 11 and 3, and the suite was run again.
+
 ## 2026-12-01 — Buff Shop: Phase 16/18, Analytics
 
 ### Prompts

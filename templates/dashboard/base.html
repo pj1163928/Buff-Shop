@@ -42,6 +42,14 @@
           Analytics
         </a>
       </li>
+      {% if user.is_superuser %}
+        <li>
+          <a href="{% url 'dashboard:staff_list' %}" class="dash-link"{% if request.resolver_match.url_name|slice:":6" == "staff_" %} aria-current="page"{% endif %}>
+            {% include "icons/user-plus.svg" %}
+            Staff
+          </a>
+        </li>
+      {% endif %}
     </ul>
   </nav>
   <div class="min-w-0 flex-1">

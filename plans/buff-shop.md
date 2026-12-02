@@ -606,10 +606,10 @@ The superuser can override an order to any status except out of Cancelled, with 
 
 ### Acceptance criteria
 
-- [ ] The override is refused for plain staff and customers. A missing reason is refused. Cancelled → anything is refused.
-- [ ] Every override writes a history row marked as an override.
-- [ ] Overriding into Cancelled restores stock exactly once, including from Picked Up.
-- [ ] Staff management routes refuse plain staff, and the persistent access test checks them.
+- [x] The override is refused for plain staff and customers. A missing reason is refused. Cancelled → anything is refused.
+- [x] Every override writes a history row marked as an override.
+- [x] Overriding into Cancelled restores stock exactly once, including from Picked Up.
+- [x] Staff management routes refuse plain staff, and the persistent access test checks them.
 
 ### TDD
 

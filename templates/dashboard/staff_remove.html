@@ -1,0 +1,26 @@
+{% extends "dashboard/base.html" %}
+{% block title %}Remove staff rights from {{ member.get_full_name }} · Staff · Dashboard{% endblock %}
+{% block dashboard_content %}
+<p class="mb-3">
+  <a href="{% url 'dashboard:staff_list' %}" class="inline-flex min-h-6 items-center gap-1 font-bold">{% include "icons/chevron-left.svg" %} All staff</a>
+</p>
+
+<h1 class="text-3xl uppercase sm:text-4xl">Remove staff rights</h1>
+<p class="mt-2 break-all text-lg"><strong>{{ member.get_full_name }}</strong> ({{ member.email }})</p>
+
+<section class="card mt-6 max-w-2xl" aria-labelledby="form-heading">
+  <h2 id="form-heading" class="mb-2 flex items-center gap-2 text-xl">{% include "icons/ban.svg" with class="h-5 w-5" %} Remove {{ member.first_name }}'s staff rights?</h2>
+  <ul class="mb-4 list-disc space-y-1 pl-5">
+    <li>The dashboard refuses them from their next click.</li>
+    <li>Their account stays, as a customer account. They can still log in and shop.</li>
+    <li>Their orders and everything they did as staff stay in the history.</li>
+  </ul>
+  <form method="post">
+    {% csrf_token %}
+    <div class="flex flex-wrap gap-3">
+      <button type="submit" class="btn-primary" id="remove-staff-button">{% include "icons/ban.svg" %} Remove staff rights</button>
+      <a href="{% url 'dashboard:staff_list' %}" class="btn-outline">Keep as staff</a>
+    </div>
+  </form>
+</section>
+{% endblock %}

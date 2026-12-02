@@ -1,18 +1,33 @@
-"""Disabling and enabling customer accounts (staff only).
+"""Account changes made from the dashboard.
 
-Each change, its audit row, and on a disable the session deletion and any
-order cancels, happen in one transaction: all of them or none.
+* Disabling and enabling customer accounts (staff only). Each change, its
+  audit row, and on a disable the session deletion and any order cancels,
+  happen in one transaction: all of them or none.
+* Adding staff accounts and removing staff rights (the superuser only). Each
+  is logged to ``accounts.staff`` once saved: the action, the superuser's and
+  the account's ids, and the time. Never an email, a name or a password.
 """
 
+import logging
 from dataclasses import dataclass, field
+from datetime import datetime
+from functools import partial
 
-from django.db import transaction
+from django.contrib.auth import password_validation
+from django.db import IntegrityError, transaction
+from django.utils import timezone
 
 from orders.models import Order, OrderStatus
 from orders.services import change_status
 from orders.transitions import Actor
 
-from .models import MAX_ACCOUNT_REASON_LENGTH, AccountAction, AccountStatusChange, User
+from .models import (
+    MAX_ACCOUNT_REASON_LENGTH,
+    AccountAction,
+    AccountStatusChange,
+    User,
+    normalize_email,
+)
 from .sessions import end_sessions
 
 
@@ -157,3 +172,138 @@ def enable_customer(customer: User, *, by: User, reason: str) -> AccountStatusCh
         )
     customer.is_active = True
     return change
+
+
+# --- Staff accounts (the superuser only) ---------------------------------------------
+
+staff_logger = logging.getLogger("accounts.staff")
+
+
+class StaffAction:
+    """The ``action`` in a staff-management log line."""
+
+    CREATED = "staff_created"
+    REMOVED = "staff_removed"
+
+
+class EmailInUse(AccountChangeRefused):
+    """An account already has this email, so no new account was made and it wasn't changed."""
+
+
+class NotStaff(AccountChangeRefused):
+    """The account has no staff rights to remove. Nothing changed."""
+
+
+def _check_superuser(by: User) -> None:
+    if not (by.is_active and by.is_superuser):
+        raise AccountChangeRefused("Only the superuser can add or remove staff.")
+
+
+def _log_staff_change(action: str, *, by: User, account: User, at: datetime) -> None:
+    """One structured log line: event, action, who, which account, when. Ids only."""
+    fields = {"action": action, "actor_id": by.pk, "target_id": account.pk, "at": at.isoformat()}
+    staff_logger.info(
+        "staff_management action=%(action)s actor_id=%(actor_id)s "
+        "target_id=%(target_id)s at=%(at)s",
+        fields,
+        extra={"event": "staff_management", **fields},
+    )
+
+
+def create_staff(*, email: str, first_name: str, last_name: str, password: str, by: User) -> User:
+    """Add a new staff account (shop staff, never a superuser), as the superuser ``by``.
+
+    A new account only: an email that already has an account, of any kind, is
+    refused, so a customer's account can never be taken over or changed here.
+    The password must pass the four password validators. Once saved, one
+    ``staff_created`` line is logged.
+
+    Args:
+        email: the new account's login (stored trimmed and lowercased).
+        first_name: required.
+        last_name: required.
+        password: the new account's password.
+        by: the active superuser adding it.
+
+    Returns:
+        The new staff account: active, ``is_staff``, not ``is_superuser``.
+
+    Raises:
+        AccountChangeRefused: ``by`` isn't an active superuser.
+        EmailInUse: an account already has this email. Nothing changed.
+        ValueError: the email or a name is blank.
+        django.core.exceptions.ValidationError: the password fails a validator.
+    """
+    _check_superuser(by)
+    email = normalize_email(email)
+    first_name, last_name = (first_name or "").strip(), (last_name or "").strip()
+    if not (email and first_name and last_name):
+        raise ValueError("An email, a first name and a last name are required.")
+    password_validation.validate_password(
+        password, User(email=email, first_name=first_name, last_name=last_name)
+    )
+    try:
+        with transaction.atomic():
+            # IMMEDIATE mode: the write lock is held from here, so no other
+            # request can take the email between this check and the insert.
+            if User.objects.filter(email=email).exists():
+                raise EmailInUse("An account already has this email.")
+            account = User.objects.create_user(
+                email,
+                password,
+                first_name=first_name,
+                last_name=last_name,
+                is_staff=True,
+                is_superuser=False,
+            )
+            transaction.on_commit(
+                partial(
+                    _log_staff_change,
+                    StaffAction.CREATED,
+                    by=by,
+                    account=account,
+                    at=timezone.now(),
+                )
+            )
+    except IntegrityError as clash:
+        # The unique email constraint: the second safeguard.
+        raise EmailInUse("An account already has this email.") from clash
+    return account
+
+
+def remove_staff(member: User, *, by: User) -> None:
+    """Remove ``member``'s staff rights, as the superuser ``by``.
+
+    The account stays, active, as a customer account: its orders and its
+    history as staff (status changes, stock changes, account changes) are
+    all kept. From its next request it is refused by every dashboard page.
+    Never the superuser's own rights or another superuser's. Once saved, one
+    ``staff_removed`` line is logged.
+
+    Raises:
+        AccountChangeRefused: ``by`` isn't an active superuser.
+        ProtectedAccount: ``member`` is ``by`` or a superuser. Nothing changed.
+        NotStaff: ``member`` has no staff rights (already removed). Nothing changed.
+    """
+    _check_superuser(by)
+    if member.pk == by.pk:
+        raise ProtectedAccount("You can't remove your own staff rights.")
+    with transaction.atomic():
+        # A conditional UPDATE that reads the roles from the database, not from
+        # ``member``: a copy that is out of date can't reach a superuser, and a
+        # double click removes the rights once.
+        updated = (
+            User.objects.filter(pk=member.pk, is_staff=True, is_superuser=False)
+            .exclude(pk=by.pk)
+            .update(is_staff=False)
+        )
+        if updated != 1:
+            if User.objects.filter(pk=member.pk, is_superuser=True).exists():
+                raise ProtectedAccount("A superuser's rights can't be removed here.")
+            raise NotStaff(f"{member} has no staff rights. Nothing changed.")
+        transaction.on_commit(
+            partial(
+                _log_staff_change, StaffAction.REMOVED, by=by, account=member, at=timezone.now()
+            )
+        )
+    member.is_staff = False

@@ -6,7 +6,7 @@ import uuid
 import pytest
 from django.utils import timezone
 
-from accounts.tests.factories import StaffFactory, UserFactory
+from accounts.tests.factories import StaffFactory, SuperuserFactory, UserFactory
 from cart.tests.factories import CartFactory, CartLineFactory
 from catalog.tests.factories import ProductFactory
 from orders.models import OrderStatus, OrderStatusChange
@@ -36,6 +36,14 @@ AGREED_MOVES = {
     (S.PLACED, S.CANCELLED, Actor.STAFF),
     (S.PREPARING, S.CANCELLED, Actor.STAFF),
     (S.READY, S.CANCELLED, Actor.STAFF),
+    # superuser override (Phase 17): any status except out of Cancelled, and never
+    # into Picked Up (reached only through pickup verification)
+    *(
+        (old, new, Actor.OVERRIDE)
+        for old in (S.PLACED, S.PREPARING, S.READY, S.PICKED_UP)
+        for new in (S.PLACED, S.PREPARING, S.READY, S.CANCELLED)
+        if old != new
+    ),
 }
 
 EVERY_COMBINATION = list(itertools.product(OrderStatus, OrderStatus, Actor))
@@ -56,7 +64,10 @@ def test_transition_table(old, new, actor):
     assert is_allowed(old, new, actor) is agreed
 
     order = OrderFactory(status=old)
-    user = order.user if actor == Actor.CUSTOMER else StaffFactory()
+    if actor == Actor.CUSTOMER:
+        user = order.user
+    else:
+        user = SuperuserFactory() if actor == Actor.OVERRIDE else StaffFactory()
     try:
         change_status(order, new, actor=actor, user=user, reason="Table test")
         outcome = "moved"

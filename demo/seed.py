@@ -30,7 +30,7 @@ Safe to run repeatedly. What a second run does:
   ``Cart.add()`` (capped at stock; out-of-stock items are skipped). One line
   holds the discontinued hoodie, which the cart page hides, to show that
   inactive products are dropped. The cart never changes stock.
-* **Demo orders:** ten orders for Alex, Sam and Jordan, made through the real
+* **Demo orders:** eleven orders for Alex, Sam and Jordan, made through the real
   checkout (``place_order()``), so they deduct stock with checkout history
   and get real order numbers and pickup codes. Some then move on through the
   real ``change_status()`` (each move writes its status history): the demo
@@ -57,6 +57,13 @@ Safe to run repeatedly. What a second run does:
   history starts 60 days before it; if the database already holds later
   order history, or later stock history for an order's products, that order
   is placed at the real time instead. A rerun changes no dates.
+* **Superuser override:** one more order for Alex is collected at the
+  counter, then the demo superuser overrides it from Picked Up to Cancelled
+  through the real ``change_status(actor=Actor.OVERRIDE)``: returned unopened
+  the same day. Its stock comes back, its history shows the override with
+  the owner's staff-only reason, and Alex sees only the message written for
+  customers. If the superuser email doesn't belong to an active superuser,
+  this order is skipped, changing nothing.
 * **Pickup demo:** four orders are handed over at the counter through the
   real pickup verification (``confirm_handover()``), so they end Picked Up.
   Sam's Ready order gets the fixed demo pickup code (``K7F-29Q``, documented in
@@ -117,6 +124,7 @@ from orders.services import (
     CheckoutRefused,
     EmptyCart,
     HandoverRefused,
+    TransitionRefused,
     change_status,
     confirm_handover,
     place_order,
@@ -191,6 +199,7 @@ class DemoProduct:
 
 # The account that records the demo stock history.
 STAFF_EMAIL = next(a.email for a in DEMO_ACCOUNTS if a.role == "staff")
+OWNER_EMAIL = next(a.email for a in DEMO_ACCOUNTS if a.role == "superuser")
 # The customer to lock out, and to reset the password of, in the demo. Not
 # Alex (the filled cart) or Sam (the Ready order for the pickup demo).
 LOCKOUT_DEMO_EMAIL = "jordan@buffshop.test"
@@ -389,9 +398,12 @@ class DemoMove:
 
     status: OrderStatus
     # Actor.CUSTOMER (the order's customer), Actor.STAFF (the demo staff account),
-    # or Actor.PICKUP (the demo staff account hands it over with its pickup code).
+    # Actor.PICKUP (the demo staff account hands it over with its pickup code), or
+    # Actor.OVERRIDE (the demo superuser).
     by: Actor
     reason: str = ""
+    # An override into Cancelled only: what the customer sees.
+    customer_message: str = ""
 
 
 def by_staff(status: OrderStatus, reason: str = "") -> DemoMove:
@@ -435,15 +447,22 @@ class DemoOrder:
 
 
 STORE_CANCEL_REASON = "The bottles in stock were dented in delivery. Sorry! Please order again."
+# The superuser override demo: the reason is for staff; the customer sees the message.
+OVERRIDE_REASON = "Returned unopened within the hour. Refund approved by the owner (till note 17)."
+OVERRIDE_CUSTOMER_MESSAGE = "You returned this order, so it was refunded."
+OVERRIDE_CANCEL = DemoMove(
+    OrderStatus.CANCELLED, Actor.OVERRIDE, OVERRIDE_REASON, OVERRIDE_CUSTOMER_MESSAGE
+)
 
 # Only well-stocked products, so every demo stock status stays as listed above.
 # Oldest first, the order they are placed in, so order numbers follow the dates.
 # Spread over three times (PlacedWhen) so the analytics periods all differ.
 # Between them: 2 Placed, 1 Preparing, 1 Ready for Pick Up (with the known demo
-# pickup code), 3 Picked Up, 1 cancelled by the customer and 1 cancelled by the
-# store. Several have realistic multi-step histories, including staff undoing a
-# step. Every move into Ready emails the customer (printed to the console in
-# development), as it would for real.
+# pickup code), 4 Picked Up, 1 cancelled by the customer, 1 cancelled by the
+# store, and 1 collected and then cancelled by a superuser override. Several
+# have realistic multi-step histories, including staff undoing a step. Every
+# move into Ready emails the customer (printed to the console in development),
+# as it would for real.
 COLLECTED = (by_staff(OrderStatus.PREPARING), by_staff(OrderStatus.READY), HANDED_OVER)
 
 DEMO_ORDERS: list[DemoOrder] = [
@@ -515,6 +534,13 @@ DEMO_ORDERS: list[DemoOrder] = [
             by_staff(OrderStatus.PREPARING),
             by_staff(OrderStatus.CANCELLED, STORE_CANCEL_REASON),
         ),
+    ),
+    DemoOrder(
+        "alex@buffshop.test",
+        (("Technical Writing Handbook", 1),),
+        # Collected, then brought back unopened: the superuser override is the
+        # only way out of Picked Up, and it puts the stock back.
+        moves=(*COLLECTED, OVERRIDE_CANCEL),
     ),
 ]
 
@@ -804,6 +830,7 @@ def _place_demo_orders(staff: User, report: SeedReport, now: datetime) -> list[t
     """
     placed: list[tuple[str, str]] = []
     eligible = _eligible_customers()
+    owner = User.objects.filter(email=OWNER_EMAIL, is_superuser=True, is_active=True).first()
     in_slot: Counter = Counter()  # orders placed so far at each PlacedWhen
     for demo in DEMO_ORDERS:
         if demo.email not in eligible:
@@ -833,18 +860,33 @@ def _place_demo_orders(staff: User, report: SeedReport, now: datetime) -> list[t
                     report.known_code_order = order.order_number
                 for step, move in enumerate(demo.moves, start=1):
                     with demo_clock(when and when + step * MOVE_GAP):
-                        _make_demo_move(order, move, user, staff)
-        except (CheckoutRefused, EmptyCart, HandoverRefused):
-            # Stock changed during a demo, or the demo staff account's pickup
-            # checks are paused: skip it, nothing changed.
+                        _make_demo_move(order, move, user, staff, owner)
+        except (CheckoutRefused, EmptyCart, HandoverRefused, TransitionRefused):
+            # Stock changed during a demo, the demo staff account's pickup
+            # checks are paused, or there is no demo superuser to override:
+            # skip it, nothing changed.
             continue
         shown = order.cancellation_display or order.get_status_display()
         placed.append((order.order_number, shown))
     return placed
 
 
-def _make_demo_move(order: Order, move: DemoMove, customer: User, staff: User) -> None:
+def _make_demo_move(
+    order: Order, move: DemoMove, customer: User, staff: User, owner: User | None
+) -> None:
     """One demo status move, through the real services."""
+    if move.by == Actor.OVERRIDE:
+        if owner is None:
+            raise TransitionRefused("No active demo superuser to make the override.")
+        change_status(
+            order,
+            move.status,
+            actor=Actor.OVERRIDE,
+            user=owner,
+            reason=move.reason,
+            customer_message=move.customer_message,
+        )
+        return
     if move.by == Actor.PICKUP:
         # The real handover: the code is checked, as at the counter.
         confirm_handover(order.pickup_code, user=staff)

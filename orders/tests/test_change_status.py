@@ -102,9 +102,15 @@ def test_only_active_staff_can_act_as_staff(make_user):
     assert order.status == OrderStatus.PLACED
 
 
-def test_no_move_leaves_picked_up_or_cancelled():
-    for final in (OrderStatus.PICKED_UP, OrderStatus.CANCELLED):
-        assert not [move for move in TRANSITIONS if move[0] == final]
+def test_no_move_leaves_cancelled_and_only_the_override_leaves_picked_up():
+    assert not [move for move in TRANSITIONS if move[0] == OrderStatus.CANCELLED]
+    leaving_picked_up = {
+        actor
+        for (old, _new), actors in TRANSITIONS.items()
+        if old == OrderStatus.PICKED_UP
+        for actor in actors
+    }
+    assert leaving_picked_up == {Actor.OVERRIDE}
 
 
 # --- Reasons and cancellation details ---------------------------------------------------------

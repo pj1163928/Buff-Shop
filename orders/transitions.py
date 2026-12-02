@@ -17,14 +17,17 @@ class Actor(StrEnum):
     STAFF = "staff"
     # The pickup verification page (Phase 10): the only route to Picked Up.
     PICKUP = "pickup"
+    # The superuser correcting a mistake (Phase 17): logged as an override.
+    OVERRIDE = "override"
 
 
 _S = OrderStatus
 
 # (from status, to status) → the actors allowed to make that move. A move that
-# isn't listed is refused for everyone. Picked Up and Cancelled are final: no
-# move leaves them (only the superuser override, Phase 17, can).
-TRANSITIONS: dict[tuple[OrderStatus, OrderStatus], frozenset[Actor]] = {
+# isn't listed is refused for everyone. Picked Up and Cancelled are final in the
+# normal flow: only the superuser override leaves Picked Up, and nothing leaves
+# Cancelled.
+_NORMAL: dict[tuple[OrderStatus, OrderStatus], frozenset[Actor]] = {
     # Staff move an order forward one step...
     (_S.PLACED, _S.PREPARING): frozenset({Actor.STAFF}),
     (_S.PREPARING, _S.READY): frozenset({Actor.STAFF}),
@@ -37,6 +40,19 @@ TRANSITIONS: dict[tuple[OrderStatus, OrderStatus], frozenset[Actor]] = {
     (_S.PLACED, _S.CANCELLED): frozenset({Actor.CUSTOMER, Actor.STAFF}),
     (_S.PREPARING, _S.CANCELLED): frozenset({Actor.STAFF}),
     (_S.READY, _S.CANCELLED): frozenset({Actor.STAFF}),
+}
+
+# The superuser override (Phase 17): from any status except Cancelled (its stock
+# is already back, so reviving it would count it twice) to any other status
+# except Picked Up (reached only through pickup verification).
+_OVERRIDE_FROM = (_S.PLACED, _S.PREPARING, _S.READY, _S.PICKED_UP)
+_OVERRIDE_TO = (_S.PLACED, _S.PREPARING, _S.READY, _S.CANCELLED)
+
+TRANSITIONS: dict[tuple[OrderStatus, OrderStatus], frozenset[Actor]] = {
+    move: _NORMAL.get(move, frozenset())
+    | ({Actor.OVERRIDE} if move[0] in _OVERRIDE_FROM and move[1] in _OVERRIDE_TO else set())
+    for move in (*_NORMAL, *((old, new) for old in _OVERRIDE_FROM for new in _OVERRIDE_TO))
+    if move[0] != move[1]
 }
 
 

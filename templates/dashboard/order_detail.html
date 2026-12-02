@@ -88,6 +88,28 @@
         {% endwith %}
       </div>
     {% endif %}
+
+    {% if show_override %}
+      <div class="mt-6 border-t border-line pt-5" id="override-panel">
+        <h3 class="mb-2 flex items-center gap-2 text-lg">{% include "icons/sliders.svg" %} Override status <span class="font-normal text-muted">(superuser)</span></h3>
+        {% if override_form %}
+          <p class="mb-3">Corrects a mistake the normal steps can't. It is recorded in the history as an override with your reason. Picked Up is reached only through the Pickup page. Cancelling puts every item back in stock.</p>
+          {% with form=override_form %}
+            <form method="post" action="{% url 'dashboard:order_override' order.order_number %}" novalidate>
+              {% csrf_token %}
+              <input type="hidden" name="status" value="{{ order.status }}">
+              {% include "includes/form_errors.html" %}
+              {% include "includes/field.html" with field=form.new_status %}
+              {% include "includes/field.html" with field=form.reason %}
+              {% include "includes/field.html" with field=form.customer_message %}
+              <button type="submit" class="btn-outline w-full" id="override-button">{% include "icons/sliders.svg" %} Override status</button>
+            </form>
+          {% endwith %}
+        {% else %}
+          <p id="override-closed">This order is {{ order.get_status_display }}. A cancelled order can't be overridden: its stock is already back on the shelf.</p>
+        {% endif %}
+      </div>
+    {% endif %}
   </section>
 </div>
 
@@ -109,8 +131,8 @@
         {% for change in history %}
           <tr id="status-change-{{ change.pk }}">
             <th scope="row" class="px-4 py-3 font-normal whitespace-nowrap"><time datetime="{{ change.changed_at|date:'c' }}">{{ change.changed_at|date:"M j, Y, g:i a" }}</time></th>
-            <td class="px-4 py-3">{{ change.get_old_status_display }} <span aria-hidden="true">→</span><span class="sr-only">to</span> <strong>{{ change.get_new_status_display }}</strong></td>
-            <td class="px-4 py-3">{{ change.changed_by.get_full_name }} <span class="text-muted">({% if change.changed_by_id == order.user_id %}customer{% else %}staff{% endif %})</span></td>
+            <td class="px-4 py-3">{{ change.get_old_status_display }} <span aria-hidden="true">→</span><span class="sr-only">to</span> <strong>{{ change.get_new_status_display }}</strong>{% if change.is_override %} <span class="ml-1 inline-flex items-center gap-1.5 rounded border border-charcoal bg-white px-2 py-0.5 text-sm font-bold whitespace-nowrap text-charcoal" id="override-badge-{{ change.pk }}">{% include "icons/sliders.svg" %}<span>Override</span></span>{% endif %}</td>
+            <td class="px-4 py-3">{{ change.changed_by.get_full_name }} <span class="text-muted">({% if change.is_override %}superuser{% elif change.changed_by_id == order.user_id %}customer{% else %}staff{% endif %})</span></td>
             <td class="px-4 py-3">{% if change.reason %}{{ change.reason }}{% else %}<span aria-hidden="true">—</span><span class="sr-only">No reason given</span>{% endif %}</td>
           </tr>
         {% endfor %}

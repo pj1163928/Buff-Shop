@@ -28,6 +28,7 @@ from stock.services import InsufficientStock, change_stock
 from . import codes
 from .emails import send_ready_email
 from .models import (
+    OPEN_STATUSES,
     CancellationSource,
     Order,
     OrderLine,
@@ -208,6 +209,8 @@ def _check_actor(order: Order, actor: Actor, user: User) -> None:
         )
     if actor == Actor.STAFF and not (user.is_active and user.is_staff):
         raise TransitionRefused("Only active staff can act as staff.")
+    if actor == Actor.OVERRIDE and not (user.is_active and user.is_superuser):
+        raise TransitionRefused("Only the superuser can override an order's status.")
 
 
 def change_status(
@@ -217,36 +220,48 @@ def change_status(
     actor: Actor,
     user: User,
     reason: str = "",
+    customer_message: str = "",
 ) -> OrderStatusChange:
     """Move ``order`` to ``new_status``, as ``actor``. The one way to change an order's status.
 
     The move must be in the transition table (``orders.transitions``) for
     ``actor``. ``order.status`` is the status the caller saw; the move is made
     from that status only. All in one transaction (which holds SQLite's write
-    lock in IMMEDIATE mode):
+    lock in IMMEDIATE mode; ``select_for_update()`` is never used, as SQLite
+    ignores it):
 
     1. One conditional UPDATE: "set the new status WHERE the status is still
        the one the caller saw". If the order changed in the meantime, nothing
        is changed and ``StaleStatus`` says what it is now. So two people acting
        on the same order at once can't both succeed.
-    2. Exactly one ``OrderStatusChange`` row: who, when, old, new and reason.
+    2. Exactly one ``OrderStatusChange`` row: who, when, old, new and reason,
+       marked ``is_override`` for a superuser override.
     3. A move into Cancelled also records who cancelled it (customer or store)
        on the order and puts every line's units back through ``change_stock()``
        (one cancel movement per line, linked to the order).
     4. A move into Ready for Pick Up emails the customer (``orders.emails``)
        once the transaction is saved: the order number, never the pickup code.
+    5. An override out of Picked Up into an open status gives the order a new,
+       unused pickup code, so the code already used at the counter can never
+       work again. The handover's history row is never changed.
 
     Args:
         order: the order to move. Its status, and its cancellation details on
-            a cancel, are updated on success.
+            a cancel (and its pickup code after step 5), are updated on success.
         new_status: where it should go.
         actor: who is asking. ``Actor.PICKUP`` is always refused here: Picked
             Up is reached only through pickup verification.
         user: the person making the change. For ``Actor.CUSTOMER`` it must be
-            the order's customer; for ``Actor.STAFF``, an active staff member.
-        reason: why, trimmed, at most 200 characters. Required for a staff
-            cancel (the customer sees it). A customer cancel is always
-            recorded as "Cancelled by customer", whatever is passed.
+            the order's customer; for ``Actor.STAFF``, an active staff member;
+            for ``Actor.OVERRIDE``, an active superuser.
+        reason: why, trimmed, at most 200 characters, saved in the history.
+            Required for a staff cancel (the customer sees it) and for an
+            override (staff only: the customer never sees an override's
+            reason). A customer cancel is always recorded as "Cancelled by
+            customer", whatever is passed.
+        customer_message: an override into Cancelled only, optional: what the
+            customer sees after "Cancelled by store: ". Blank, they see
+            "Cancelled by store". Trimmed, at most 200 characters.
 
     Returns:
         The new ``OrderStatusChange``.
@@ -256,13 +271,15 @@ def change_status(
             Nothing changed. (A subclass of ``TransitionRefused``.)
         TransitionRefused: the table doesn't allow this move for ``actor``, or
             ``user`` isn't that actor. Nothing changed.
-        ValueError: the reason is too long, or missing from a staff cancel.
-            Nothing changed.
+        ValueError: the reason is too long, or missing from a staff cancel or
+            an override; or a customer message is too long or given for any
+            move but an override into Cancelled. Nothing changed.
     """
     old_status = OrderStatus(order.status)
     new_status = OrderStatus(new_status)
     actor = Actor(actor)
     reason = reason.strip()
+    customer_message = customer_message.strip()
     if actor == Actor.PICKUP:
         # The handover has its own route, which checks the pickup code first.
         raise TransitionRefused("Picked Up is reached only through pickup verification.")
@@ -276,8 +293,17 @@ def change_status(
     if actor == Actor.STAFF and new_status == OrderStatus.CANCELLED and not reason:
         # The customer is shown the store's reason, so it can't be left out.
         raise ValueError("A staff cancel needs a reason, which the customer will see.")
+    if actor == Actor.OVERRIDE and not reason:
+        raise ValueError("An override needs a reason, which is kept in the order's history.")
     if len(reason) > MAX_STATUS_REASON_LENGTH:
         raise ValueError(f"The reason can't be longer than {MAX_STATUS_REASON_LENGTH} characters.")
+    if customer_message and not (actor == Actor.OVERRIDE and new_status == OrderStatus.CANCELLED):
+        raise ValueError("A message to the customer is only sent with an override into Cancelled.")
+    if len(customer_message) > MAX_STATUS_REASON_LENGTH:
+        raise ValueError(
+            f"The message to the customer can't be longer than {MAX_STATUS_REASON_LENGTH} "
+            "characters."
+        )
 
     fields = {"status": new_status}
     if new_status == OrderStatus.CANCELLED:
@@ -285,13 +311,30 @@ def change_status(
         # cancelled order to say who cancelled it.
         if actor == Actor.CUSTOMER:
             fields |= {"cancellation_source": CancellationSource.CUSTOMER}
+        elif actor == Actor.OVERRIDE:
+            # The override's reason stays in the history, for staff. The
+            # customer sees only the message written for them, if any.
+            fields |= {"cancellation_source": CancellationSource.STORE}
+            fields |= {"cancellation_reason": customer_message}
         else:
             fields |= {"cancellation_source": CancellationSource.STORE}
             fields |= {"cancellation_reason": reason}
 
-    return _apply_status_change(
-        order, old_status, new_status, user=user, reason=reason, fields=fields
-    )
+    with transaction.atomic():
+        if old_status == OrderStatus.PICKED_UP and new_status in OPEN_STATUSES:
+            # The old code was used at the counter: it must never hand anything
+            # over again. Drawn inside the transaction (SQLite's write lock), so
+            # no other order can take the new code first.
+            fields |= {"pickup_code": _unused_pickup_code()}
+        return _apply_status_change(
+            order,
+            old_status,
+            new_status,
+            user=user,
+            reason=reason,
+            fields=fields,
+            is_override=actor == Actor.OVERRIDE,
+        )
 
 
 def _apply_status_change(
@@ -302,6 +345,7 @@ def _apply_status_change(
     user: User,
     reason: str,
     fields: dict,
+    is_override: bool = False,
 ) -> OrderStatusChange:
     """Write an already-checked move: the conditional UPDATE and its history row, together.
 
@@ -325,6 +369,7 @@ def _apply_status_change(
             changed_by=user,
             changed_at=timezone.now(),
             reason=reason,
+            is_override=is_override,
         )
         if new_status == OrderStatus.CANCELLED:
             # Every cancel puts its units back, through the one stock helper, in

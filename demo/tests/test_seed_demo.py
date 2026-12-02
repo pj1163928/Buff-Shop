@@ -24,6 +24,8 @@ from demo.seed import (
     DISABLED_DEMO_EMAIL,
     DISABLED_DEMO_REASON,
     LOCKOUT_DEMO_EMAIL,
+    OVERRIDE_CUSTOMER_MESSAGE,
+    OVERRIDE_REASON,
     REENABLED_DEMO_REASON,
     STORE_CANCEL_REASON,
     demo_order_units,
@@ -389,7 +391,7 @@ def test_seed_places_demo_orders_through_checkout():
     output = seed()
 
     orders = demo_orders().order_by("order_number")
-    assert orders.count() == len(DEMO_ORDERS) == 10
+    assert orders.count() == len(DEMO_ORDERS) == 11
     assert [o.user.email for o in orders] == [demo.email for demo in DEMO_ORDERS]
     for order, demo in zip(orders, DEMO_ORDERS, strict=True):
         assert sorted((line.product_name, line.quantity) for line in order.lines.all()) == sorted(
@@ -402,7 +404,7 @@ def test_seed_places_demo_orders_through_checkout():
         assert order.order_number in output
         assert order.pickup_code not in output
         assert order.pickup_code_display not in output
-    assert "Orders: 10 orders created through checkout:" in output
+    assert "Orders: 11 orders created through checkout:" in output
 
 
 def test_seed_has_orders_in_every_status_and_both_kinds_of_cancel():
@@ -427,11 +429,15 @@ def test_seed_has_orders_in_every_status_and_both_kinds_of_cancel():
         "Ready for Pick Up",
         "Placed",
         f"Cancelled by store: {STORE_CANCEL_REASON}",
+        # Collected, then cancelled by the superuser override; Alex sees only
+        # the message for customers, never the override's reason.
+        f"Cancelled by store: {OVERRIDE_CUSTOMER_MESSAGE}",
     ]
     for order, status in zip(orders, shown, strict=True):
         assert f"  {order.order_number}  {status}" in output
     assert demo_orders().placed().count() == 2  # the dashboard's "Orders (2)"
-    assert orders.filter(status=OrderStatus.CANCELLED).count() == 2
+    assert orders.filter(status=OrderStatus.CANCELLED).count() == 3
+    assert OVERRIDE_REASON not in output
     assert set(orders.values_list("status", flat=True)) == set(OrderStatus.values)
 
 
@@ -447,6 +453,7 @@ def test_every_demo_status_move_is_recorded_by_the_right_person():
     seed()
 
     staff = User.objects.get(email=STAFF.email)
+    owner = User.objects.get(email=OWNER.email)
     orders = demo_orders().order_by("order_number")
     for order, demo in zip(orders, DEMO_ORDERS, strict=True):
         changes = OrderStatusChange.objects.filter(order=order).order_by("pk")
@@ -454,7 +461,9 @@ def test_every_demo_status_move_is_recorded_by_the_right_person():
             (move.status, move.reason or DEFAULT_REASONS.get(move.by, "")) for move in demo.moves
         ]
         for change, move in zip(changes, demo.moves, strict=True):
-            assert change.changed_by == (order.user if move.by == "customer" else staff)
+            expected = {"customer": order.user, "override": owner}.get(move.by, staff)
+            assert change.changed_by == expected
+            assert change.is_override is (move.by == "override")
 
 
 def test_every_demo_cancel_gives_its_stock_back():
@@ -506,7 +515,7 @@ def test_seed_emails_each_move_into_ready_without_the_code(
 
     into_ready = OrderStatusChange.objects.filter(new_status="ready").select_related("order")
     # Sam's two now (one bounced back to Preparing) and the four handed-over orders.
-    assert len(mailoutbox) == into_ready.count() == 6
+    assert len(mailoutbox) == into_ready.count() == 7
     assert sorted(email.to[0] for email in mailoutbox) == sorted(
         change.order.user.email for change in into_ready
     )
@@ -520,7 +529,7 @@ def test_seed_emails_each_move_into_ready_without_the_code(
 
     with django_capture_on_commit_callbacks(execute=True):
         seed()
-    assert len(mailoutbox) == 6  # a rerun moves no orders, so it sends nothing
+    assert len(mailoutbox) == 7  # a rerun moves no orders, so it sends nothing
 
 
 def test_rerun_places_no_more_orders():
@@ -567,8 +576,8 @@ def test_a_demo_order_the_stock_cannot_fill_is_skipped_without_changes():
     # Sam's and Jordan's water bottle orders are skipped; their other orders go through.
     assert demo_orders().filter(user__email="sam@buffshop.test").count() == 3
     assert demo_orders().filter(user__email="jordan@buffshop.test").count() == 3
-    assert demo_orders().filter(user__email="alex@buffshop.test").count() == 2
-    assert "Orders: 8 orders created" in output
+    assert demo_orders().filter(user__email="alex@buffshop.test").count() == 3
+    assert "Orders: 9 orders created" in output
     sam = User.objects.get(email="sam@buffshop.test")
     assert not sam.cart.lines.exists()  # the skipped order took its cart lines back
     assert not StockMovement.objects.filter(product__title="Maroon Water Bottle").exists()
@@ -838,11 +847,11 @@ def chicago(*args):
     ("moment", "week_orders", "month_orders"),
     [
         # Tuesday 1 December: this week began on Monday 30 November, before this month.
-        (chicago(2026, 12, 1, 9), 7, 5),
+        (chicago(2026, 12, 1, 9), 8, 6),
         # Tuesday 15 December: this month began before this week.
-        (chicago(2026, 12, 15, 9), 5, 7),
+        (chicago(2026, 12, 15, 9), 6, 8),
         # Monday 1 February 2027: both began at the same moment, so they are the same.
-        (chicago(2027, 2, 1, 9), 5, 5),
+        (chicago(2027, 2, 1, 9), 6, 6),
     ],
 )
 def test_seed_spreads_orders_so_the_periods_differ(monkeypatch, moment, week_orders, month_orders):
@@ -854,7 +863,7 @@ def test_seed_spreads_orders_so_the_periods_differ(monkeypatch, moment, week_ord
     assert (week.total_orders, month.total_orders, everything.total_orders) == (
         week_orders,
         month_orders,
-        10,
+        11,
     )
     # Collected: two orders weeks ago, two in one period only; Pending: all now.
     assert everything.revenue.collected > max(week.revenue.collected, month.revenue.collected)
@@ -993,3 +1002,45 @@ def test_demo_orders_fit_their_slots():
         assert all(len(demo.moves) * MOVE_GAP < ORDER_GAP for demo in orders)
         # ...and the slot's last move is inside its room.
         assert (len(orders) - 1) * ORDER_GAP + len(orders[-1].moves) * MOVE_GAP < SLOT_ROOM
+
+
+# --- Superuser override demo (Phase 17) --------------------------------------------
+
+
+def test_the_override_demo_order_leaves_picked_up_through_a_logged_override():
+    from orders.models import OrderStatus, OrderStatusChange
+
+    seed()
+
+    owner = User.objects.get(email=OWNER.email)
+    [change] = OrderStatusChange.objects.filter(is_override=True)
+    order = change.order
+    assert order.user.email == "alex@buffshop.test"
+    assert (change.old_status, change.new_status, change.changed_by, change.reason) == (
+        OrderStatus.PICKED_UP,
+        OrderStatus.CANCELLED,
+        owner,
+        OVERRIDE_REASON,
+    )
+    assert order.cancellation_display == f"Cancelled by store: {OVERRIDE_CUSTOMER_MESSAGE}"
+    # The handover is still in its history, and the stock came back once.
+    assert OrderStatusChange.objects.filter(order=order, new_status=OrderStatus.PICKED_UP).exists()
+    restores = StockMovement.objects.filter(order=order, kind=MovementKind.CANCEL)
+    assert [(m.product.title, m.change, m.user) for m in restores] == [
+        ("Technical Writing Handbook", 1, owner)
+    ]
+    # A rerun adds no second override.
+    seed()
+    assert OrderStatusChange.objects.filter(is_override=True).count() == 1
+
+
+def test_the_override_demo_order_is_skipped_without_an_active_superuser():
+    from orders.models import OrderStatusChange
+
+    User.objects.create_user(OWNER.email, "Some-Other-Pass-26", first_name="Not", last_name="Owner")
+
+    output = seed()
+
+    assert not OrderStatusChange.objects.filter(is_override=True).exists()
+    assert demo_orders().filter(user__email="alex@buffshop.test").count() == 2
+    assert "Orders: 10 orders created" in output

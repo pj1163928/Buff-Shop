@@ -2,6 +2,7 @@ from datetime import time as datetime_time
 from urllib.parse import urlsplit
 
 from django.contrib import messages
+from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
 from django.db.models import Count, Q, Sum
 from django.http import HttpResponse, HttpResponseBadRequest
@@ -15,10 +16,26 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views import View
 from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
-from django.views.generic import CreateView, DetailView, ListView, TemplateView, UpdateView
+from django.views.generic import (
+    CreateView,
+    DetailView,
+    FormView,
+    ListView,
+    TemplateView,
+    UpdateView,
+)
 
 from accounts.models import User
-from accounts.services import AccountUnchanged, disable_customer, enable_customer
+from accounts.services import (
+    AccountChangeRefused,
+    AccountUnchanged,
+    EmailInUse,
+    NotStaff,
+    create_staff,
+    disable_customer,
+    enable_customer,
+    remove_staff,
+)
 from catalog.models import Product
 from catalog.services import create_product, update_product
 from orders.models import OPEN_STATUSES, Order, OrderStatus
@@ -35,17 +52,20 @@ from orders.transitions import Actor, is_allowed, next_step, previous_step
 from stock.services import DuplicateSubmission, InsufficientStock, change_stock
 
 from . import alerts, analytics
-from .access import StaffRequiredMixin
+from .access import StaffRequiredMixin, SuperuserRequiredMixin
 from .forms import (
+    EMAIL_IN_USE,
     STOCK_FORMS,
     AccountReasonForm,
     DisableCustomerForm,
     OrderActionForm,
+    OverrideForm,
     PickupCodeForm,
     ProductCreateForm,
     ProductForm,
     ReceiveStockForm,
     StaffCancelForm,
+    StaffCreateForm,
     StockAdjustmentForm,
 )
 
@@ -261,15 +281,39 @@ class OrderListView(StaffRequiredMixin, ListView):
         return context
 
 
-def staff_order_context(order: Order, cancel_form: StaffCancelForm | None = None) -> dict:
+def override_targets(status: OrderStatus) -> list[OrderStatus]:
+    """The statuses the superuser may override an order in ``status`` to (from the table)."""
+    return [target for target in OrderStatus if is_allowed(status, target, Actor.OVERRIDE)]
+
+
+def staff_order_context(
+    order: Order,
+    cancel_form: StaffCancelForm | None = None,
+    override_form: OverrideForm | None = None,
+    *,
+    user=None,
+) -> dict:
     """What the staff order page needs: the order, the actions open to staff now,
     and its full status history, newest first (who, when, old, new and reason).
+
+    The superuser (``user``) also gets the override form, offering only the
+    statuses the transition table allows an override to.
     """
     status = OrderStatus(order.status)
     can_cancel = is_allowed(status, OrderStatus.CANCELLED, Actor.STAFF)
     if cancel_form is None and can_cancel:
         cancel_form = StaffCancelForm(initial={"status": status})
+    is_superuser = bool(user and user.is_active and user.is_superuser)
+    targets = override_targets(status) if is_superuser else []
+    if override_form is None and targets:
+        override_form = OverrideForm(initial={"status": status})
+    if override_form is not None:
+        override_form.fields["new_status"].choices = [("", "Choose a status")] + [
+            (target.value, target.label) for target in targets
+        ]
     return {
+        "show_override": is_superuser,
+        "override_form": override_form if targets else None,
         "order": order,
         # OrderStatusChange's default ordering: newest first.
         "history": order.status_changes.select_related("changed_by"),
@@ -295,7 +339,7 @@ class StaffOrderDetailView(StaffRequiredMixin, DetailView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
-        context.update(staff_order_context(self.object))
+        context.update(staff_order_context(self.object, user=self.request.user))
         return context
 
 
@@ -430,7 +474,57 @@ class OrderCancelView(OrderActionView):
     def form_invalid(self, order, form):
         if "status" in form.errors:
             return super().form_invalid(order, form)
-        context = staff_order_context(order, cancel_form=form)
+        context = staff_order_context(order, cancel_form=form, user=self.request.user)
+        return TemplateResponse(self.request, "dashboard/order_detail.html", context)
+
+
+class OrderOverrideView(SuperuserRequiredMixin, OrderActionView):
+    """POST only. The superuser override: any status the table allows an
+    override to, with a required staff-only reason, logged as an override.
+
+    Nothing leaves Cancelled, and nothing reaches Picked Up this way (only
+    pickup verification does). Into Cancelled, the stock comes back and the
+    customer sees "Cancelled by store", plus the optional customer message.
+    """
+
+    form_class = OverrideForm
+
+    def post(self, request, order_number: str):
+        order = get_object_or_404(
+            Order.objects.select_related("user").prefetch_related("lines"),
+            order_number=order_number,
+        )
+        form = self.form_class(request.POST)
+        if not form.is_valid():
+            return self.form_invalid(order, form)
+        seen = OrderStatus(form.cleaned_data["status"])
+        target = OrderStatus(form.cleaned_data["new_status"])
+        order.status = seen  # change_status() moves from the status the caller saw
+        try:
+            change_status(
+                order,
+                target,
+                actor=Actor.OVERRIDE,
+                user=request.user,
+                reason=form.cleaned_data["reason"],
+                customer_message=form.cleaned_data["customer_message"],
+            )
+        except StaleStatus as stale:
+            messages.error(request, self.stale_message(order, stale.current))
+        except (TransitionRefused, ValueError) as refused:
+            messages.error(request, f"Nothing was changed: {refused}")
+        else:
+            messages.success(
+                request,
+                f"Override saved. Order {order} is now {order.get_status_display()}, "
+                "and the history records it as an override.",
+            )
+        return self.back_to(order)
+
+    def form_invalid(self, order, form):
+        if "status" in form.errors:
+            return super().form_invalid(order, form)
+        context = staff_order_context(order, override_form=form, user=self.request.user)
         return TemplateResponse(self.request, "dashboard/order_detail.html", context)
 
 
@@ -857,3 +951,102 @@ class AnalyticsView(StaffRequiredMixin, TemplateView):
             for choice in analytics.Period
         ]
         return context
+
+
+# --- Staff accounts (the superuser only) -------------------------------------------
+
+
+class StaffListView(SuperuserRequiredMixin, ListView):
+    """Every staff account, the superuser included, by name.
+
+    Each plain staff account has a "Remove staff rights" link. The superuser
+    has none: its rights can't be removed here.
+    """
+
+    template_name = "dashboard/staff_list.html"
+    context_object_name = "staff_members"
+    paginate_by = 25
+
+    def get_queryset(self):
+        return User.objects.filter(is_staff=True).order_by(
+            "-is_superuser", "last_name", "first_name", "email"
+        )
+
+
+class StaffCreateView(SuperuserRequiredMixin, FormView):
+    """Add a new staff account (``create_staff()``): never a superuser, never an
+    existing account.
+    """
+
+    form_class = StaffCreateForm
+    template_name = "dashboard/staff_form.html"
+    # FormView also accepts PUT; this page is a plain HTML form.
+    http_method_names = ["get", "post", "head", "options"]
+
+    def form_valid(self, form):
+        data = form.cleaned_data
+        try:
+            account = create_staff(
+                email=data["email"],
+                first_name=data["first_name"],
+                last_name=data["last_name"],
+                password=data["password1"],
+                by=self.request.user,
+            )
+        except EmailInUse:
+            # Taken by another request since the form was checked.
+            form.add_error("email", EMAIL_IN_USE)
+            return self.form_invalid(form)
+        except ValidationError as invalid:
+            form.add_error("password2", invalid)
+            return self.form_invalid(form)
+        messages.success(
+            self.request,
+            f"Added {account.get_full_name()} as staff. They can log in with "
+            f"{account.email} and the password you chose.",
+        )
+        return redirect("dashboard:staff_list")
+
+
+class StaffRemoveView(SuperuserRequiredMixin, TemplateView):
+    """GET: "Remove staff rights?" POST: ``remove_staff()``, then back to the list.
+
+    Never the superuser's own account or another superuser's (404). An account
+    with no staff rights left goes back to the list with a message.
+    """
+
+    template_name = "dashboard/staff_remove.html"
+
+    def get_member(self) -> User:
+        return get_object_or_404(
+            User.objects.filter(is_superuser=False).exclude(pk=self.request.user.pk),
+            pk=self.kwargs["pk"],
+        )
+
+    def not_staff(self, member: User):
+        messages.info(
+            self.request, f"{member.get_full_name()} has no staff rights. Nothing was changed."
+        )
+        return redirect("dashboard:staff_list")
+
+    def get(self, request, *args, **kwargs):
+        member = self.get_member()
+        if not member.is_staff:
+            return self.not_staff(member)
+        return self.render_to_response(self.get_context_data(member=member))
+
+    def post(self, request, *args, **kwargs):
+        member = self.get_member()
+        try:
+            remove_staff(member, by=request.user)
+        except NotStaff:
+            return self.not_staff(member)
+        except AccountChangeRefused as refused:
+            messages.error(request, f"Nothing was changed: {refused}")
+            return redirect("dashboard:staff_list")
+        messages.success(
+            request,
+            f"{member.get_full_name()} is no longer staff. Their account, orders and "
+            "history are kept, and the dashboard now refuses them.",
+        )
+        return redirect("dashboard:staff_list")

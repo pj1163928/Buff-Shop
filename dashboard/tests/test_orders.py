@@ -565,7 +565,7 @@ def test_seeded_demo_data_fills_every_filter(staff_client):
     seed_demo()
     html = staff_client.get(ORDERS).content.decode()
     assert menu_count(html) == "2"
-    for label in ("All (10)", "Placed (2)", "Preparing (1)", "Ready for Pick Up (1)"):
+    for label in ("All (11)", "Placed (2)", "Preparing (1)", "Ready for Pick Up (1)"):
         assert label in html
-    assert "Cancelled (2)" in html
+    assert "Cancelled (3)" in html  # one by the superuser override demo (Phase 17)
     assert "Picked Up (4)" in html  # handed over through pickup verification (Phase 10)

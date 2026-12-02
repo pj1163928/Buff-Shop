@@ -6,7 +6,7 @@ import logging
 import pytest
 from django.db import transaction
 
-from accounts.tests.factories import StaffFactory, UserFactory
+from accounts.tests.factories import StaffFactory, SuperuserFactory, UserFactory
 from orders.emails import ready_email, send_ready_email
 from orders.models import Order, OrderStatus
 from orders.services import StaleStatus, change_status
@@ -21,7 +21,10 @@ S = OrderStatus
 def move(order, new_status, actor=Actor.STAFF, user=None, reason=""):
     """A real status change, with its after-commit callbacks (the email) run."""
     if user is None:
-        user = order.user if actor == Actor.CUSTOMER else StaffFactory()
+        if actor == Actor.CUSTOMER:
+            user = order.user
+        else:
+            user = SuperuserFactory() if actor == Actor.OVERRIDE else StaffFactory()
     return change_status(order, new_status, actor=actor, user=user, reason=reason)
 
 
@@ -59,7 +62,15 @@ def test_every_move_into_ready_is_covered():
         if new == S.READY
         for actor in actors
     ]
-    assert into_ready == [(S.PREPARING, Actor.STAFF)]
+    assert sorted(into_ready) == sorted(
+        [
+            (S.PREPARING, Actor.STAFF),
+            # The superuser override (Phase 17): tested in orders/tests/test_override.py.
+            (S.PLACED, Actor.OVERRIDE),
+            (S.PREPARING, Actor.OVERRIDE),
+            (S.PICKED_UP, Actor.OVERRIDE),
+        ]
+    )
 
 
 def test_a_ready_bounce_sends_the_email_again(mailoutbox, django_capture_on_commit_callbacks):

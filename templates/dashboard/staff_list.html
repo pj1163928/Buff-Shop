@@ -1,0 +1,63 @@
+{% extends "dashboard/base.html" %}
+{% block title %}Staff · Dashboard{% endblock %}
+{% block dashboard_content %}
+<div class="mb-4 flex flex-wrap items-end justify-between gap-3">
+  <div>
+    <h1 class="text-3xl uppercase sm:text-4xl">Staff</h1>
+    <p class="mt-2 max-w-2xl">Everyone who can use this dashboard. Only you, the superuser, can see this page. Removing someone's staff rights keeps their account, orders and history; they become a customer account.</p>
+  </div>
+  <a href="{% url 'dashboard:staff_create' %}" class="btn-primary" id="add-staff">{% include "icons/user-plus.svg" %} Add staff account</a>
+</div>
+
+{% if staff_members %}
+  <div class="overflow-x-auto rounded border border-line bg-white shadow-sm" role="region" aria-labelledby="staff-caption" tabindex="0">
+    <table class="w-full min-w-[40rem] text-left" id="staff">
+      <caption id="staff-caption" class="sr-only">Staff accounts, the superuser first, then by last name</caption>
+      <thead class="bg-mist font-display text-sm uppercase tracking-wider">
+        <tr>
+          <th scope="col" class="px-4 py-3">Name</th>
+          <th scope="col" class="px-4 py-3">Email</th>
+          <th scope="col" class="px-4 py-3">Role</th>
+          <th scope="col" class="px-4 py-3"><span class="sr-only">Actions</span></th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-line">
+        {% for member in staff_members %}
+          <tr id="staff-{{ member.pk }}">
+            <th scope="row" class="px-4 py-3">{{ member.get_full_name }}{% if member.pk == user.pk %} <span class="font-normal text-muted">(you)</span>{% endif %}</th>
+            <td class="px-4 py-3 break-all">{{ member.email }}</td>
+            <td class="px-4 py-3">
+              {% if member.is_superuser %}Superuser{% else %}Staff{% endif %}{% if not member.is_active %} · <span class="font-bold">Disabled</span>{% endif %}
+            </td>
+            <td class="px-4 py-3 text-right">
+              {% if member.is_superuser %}
+                <span class="text-muted">Can't be removed here</span>
+              {% else %}
+                <a href="{% url 'dashboard:staff_remove' member.pk %}" class="inline-flex min-h-6 items-center gap-1 font-bold" id="remove-staff-{{ member.pk }}">{% include "icons/ban.svg" %} Remove staff rights<span class="sr-only"> from {{ member.get_full_name }}</span></a>
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  {% if is_paginated %}
+    <nav aria-label="Staff pages" class="mt-8 flex flex-wrap items-center justify-between gap-3">
+      {% if page_obj.has_previous %}
+        <a href="?page={{ page_obj.previous_page_number }}" rel="prev" class="btn-outline">{% include "icons/chevron-left.svg" %} Previous<span class="sr-only"> page</span></a>
+      {% else %}
+        <span></span>
+      {% endif %}
+      <p class="font-bold">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</p>
+      {% if page_obj.has_next %}
+        <a href="?page={{ page_obj.next_page_number }}" rel="next" class="btn-outline">Next<span class="sr-only"> page</span> {% include "icons/chevron-right.svg" %}</a>
+      {% else %}
+        <span></span>
+      {% endif %}
+    </nav>
+  {% endif %}
+{% endif %}
+
+<p class="mt-6 max-w-2xl text-muted">To give staff rights back to an existing account, use <a href="{% url 'admin:index' %}" class="font-bold">Django admin</a>. This page only adds new accounts, so a customer's account is never changed by mistake.</p>
+{% endblock %}

@@ -1,0 +1,24 @@
+{% extends "dashboard/base.html" %}
+{% block title %}Add staff account · Staff · Dashboard{% endblock %}
+{% block dashboard_content %}
+<p class="mb-3">
+  <a href="{% url 'dashboard:staff_list' %}" class="inline-flex min-h-6 items-center gap-1 font-bold">{% include "icons/chevron-left.svg" %} All staff</a>
+</p>
+
+<h1 class="text-3xl uppercase sm:text-4xl">Add staff account</h1>
+
+<section class="card mt-6 max-w-2xl" aria-labelledby="form-heading">
+  <h2 id="form-heading" class="mb-2 flex items-center gap-2 text-xl">{% include "icons/user-plus.svg" with class="h-5 w-5" %} New staff member</h2>
+  <p class="mb-4">A new account that can use this dashboard (not Django admin, and no overrides). Tell them their email and password; they can change the password once logged in.</p>
+  <form method="post" novalidate>
+    {% csrf_token %}
+    {% include "includes/form_errors.html" %}
+    {% include "includes/field.html" with field=form.first_name %}
+    {% include "includes/field.html" with field=form.last_name %}
+    {% include "includes/field.html" with field=form.email %}
+    {% include "includes/field.html" with field=form.password1 %}
+    {% include "includes/field.html" with field=form.password2 %}
+    <button type="submit" class="btn-primary" id="create-staff-button">{% include "icons/user-plus.svg" %} Add staff account</button>
+  </form>
+</section>
+{% endblock %}

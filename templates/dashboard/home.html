@@ -33,5 +33,14 @@
     </h2>
     <p class="mt-2">Collected and pending revenue, orders by status, the top 5 best-sellers and low stock, for this week, this month or all time.</p>
   </li>
+  {% if user.is_superuser %}
+    <li class="card" id="home-staff">
+      <h2 class="flex items-center gap-2 text-xl">
+        {% include "icons/user-plus.svg" with class="h-5 w-5" %}
+        <a href="{% url 'dashboard:staff_list' %}">Staff</a>
+      </h2>
+      <p class="mt-2">Superuser only: add staff accounts and remove staff rights. To correct an order, open it and use Override status.</p>
+    </li>
+  {% endif %}
 </ul>
 {% endblock %}

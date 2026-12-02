@@ -42,6 +42,7 @@ DASHBOARD_ROUTES: dict[str, RouteSpec] = {
     "dashboard:order_advance": RouteSpec(POST, kwargs=ORDER),
     "dashboard:order_undo": RouteSpec(POST, kwargs=ORDER),
     "dashboard:order_cancel": RouteSpec(POST, kwargs=ORDER),
+    "dashboard:order_override": RouteSpec(POST, kwargs=ORDER, superuser_only=True),
     "dashboard:pickup": RouteSpec(GET_POST),
     "dashboard:pickup_confirm": RouteSpec(POST),
     "dashboard:customer_list": RouteSpec(GET),
@@ -53,4 +54,7 @@ DASHBOARD_ROUTES: dict[str, RouteSpec] = {
     "dashboard:alerts_snooze": RouteSpec(POST),
     "dashboard:alerts_resume": RouteSpec(POST),
     "dashboard:analytics": RouteSpec(GET),
+    "dashboard:staff_list": RouteSpec(GET, superuser_only=True),
+    "dashboard:staff_create": RouteSpec(GET_POST, superuser_only=True),
+    "dashboard:staff_remove": RouteSpec(GET_POST, kwargs={"pk": 1}, superuser_only=True),
 }

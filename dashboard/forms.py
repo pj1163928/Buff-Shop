@@ -4,7 +4,8 @@ import uuid
 
 from django import forms
 
-from accounts.models import MAX_ACCOUNT_REASON_LENGTH
+from accounts.forms import SignUpForm
+from accounts.models import MAX_ACCOUNT_REASON_LENGTH, User, normalize_email
 from catalog.forms import ProductImageField
 from catalog.models import Product
 from orders.models import OrderStatus
@@ -126,6 +127,48 @@ class StaffCancelForm(OrderActionForm):
         # CharField strips spaces first, so a blank reason counts as missing.
         error_messages={"required": "Enter a reason for cancelling. The customer will see it."},
     )
+
+
+class OverrideForm(OrderActionForm):
+    """Superuser override: the status seen, the target, a staff-only reason and,
+    for a cancel, an optional message the customer sees.
+    """
+
+    new_status = forms.ChoiceField(
+        label="Move this order to",
+        choices=[("", "Choose a status")] + OrderStatus.choices,
+        error_messages={"required": "Choose the status to move this order to."},
+    )
+    reason = forms.CharField(
+        label="Reason for the override (staff only)",
+        max_length=MAX_STATUS_REASON_LENGTH,
+        widget=forms.Textarea(attrs={"rows": 3}),
+        help_text=(
+            "Recorded in the order's history as an override, with your name. Staff "
+            f"see it; the customer never does. At most {MAX_STATUS_REASON_LENGTH} characters."
+        ),
+        # CharField strips spaces first, so a blank reason counts as missing.
+        error_messages={"required": "Enter a reason for the override. It is kept in the history."},
+    )
+    customer_message = forms.CharField(
+        label="Message to the customer (only when cancelling)",
+        max_length=MAX_STATUS_REASON_LENGTH,
+        required=False,
+        widget=forms.Textarea(attrs={"rows": 2}),
+        help_text=(
+            "Optional. Shown to the customer as “Cancelled by store: …”. Left blank, "
+            f"they see “Cancelled by store”. At most {MAX_STATUS_REASON_LENGTH} characters."
+        ),
+    )
+
+    def clean(self):
+        cleaned = super().clean()
+        if cleaned.get("customer_message") and cleaned.get("new_status") != OrderStatus.CANCELLED:
+            self.add_error(
+                "customer_message",
+                "A message to the customer is only sent when cancelling. Leave it blank.",
+            )
+        return cleaned
 
 
 # --- Pickup verification ------------------------------------------------------------
@@ -358,3 +401,35 @@ class DisableCustomerForm(AccountReasonForm):
         label="Also cancel these open orders (their stock goes back on the shelf)",
         required=False,
     )
+
+
+# --- Staff accounts (the superuser) --------------------------------------------------
+
+EMAIL_IN_USE = (
+    "An account already has this email, so no new account was made and that account "
+    "wasn't changed. Use a different email."
+)
+
+
+class StaffCreateForm(SignUpForm):
+    """Add a staff account: first name, last name, email and password (twice).
+
+    The password goes through the four validators. The account is saved by
+    ``accounts.services.create_staff()``, never by this form, so it is
+    always staff and never a superuser.
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["email"].help_text = "Their login. It must not belong to any account yet."
+        self.fields["email"].widget.attrs["autocomplete"] = "off"
+
+    def clean_email(self) -> str:
+        email = normalize_email(self.cleaned_data.get("email"))
+        if User.objects.filter(email=email).exists():
+            raise forms.ValidationError(EMAIL_IN_USE, code="email_in_use")
+        return email
+
+    def validate_unique(self):
+        # clean_email() has already given the one, clearer message.
+        pass
