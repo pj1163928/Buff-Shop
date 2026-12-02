@@ -170,6 +170,13 @@ class OverrideForm(OrderActionForm):
             )
         return cleaned
 
+    def __init__(self, *args, **kwargs):
+        # The order page also holds the staff cancel form, which has a ``reason``
+        # field too. Its own ids keep each label, help text and error tied to its
+        # own box. Only the ids change; the posted field names stay the same.
+        kwargs.setdefault("auto_id", "id_override_%s")
+        super().__init__(*args, **kwargs)
+
 
 # --- Pickup verification ------------------------------------------------------------
 

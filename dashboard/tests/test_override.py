@@ -4,6 +4,8 @@ The three TDD rules are in ``test_override_rules.py``; the service in
 ``orders/tests/test_override.py``.
 """
 
+import re
+
 import pytest
 from django.test import Client
 from django.urls import reverse
@@ -80,6 +82,29 @@ def test_a_cancelled_order_offers_no_override(owner_client):
     assert 'id="override-closed"' in html
     assert 'id="override-button"' not in html
     assert "can't be overridden" in html
+
+
+@pytest.mark.parametrize("status", [S.PLACED, S.PREPARING, S.READY])
+def test_the_cancel_and_override_forms_never_share_an_id(owner_client, status):
+    """Both forms have a reason field. A shared id would point the override's
+    label (and its help and error text) at the cancel form's box (Phase 18).
+    """
+    order = OrderFactory(status=status)
+    html = page(owner_client, order)
+    assert 'id="cancel-button"' in html and 'id="override-button"' in html
+    ids = re.findall(r'\sid="([^"]+)"', html)
+    assert [i for i in ids if ids.count(i) > 1] == []
+    assert '<label for="id_reason"' in html
+    assert '<label for="id_override_reason"' in html
+    assert 'aria-describedby="id_override_reason_helptext" id="id_override_reason"' in html
+    assert 'name="reason"' in html  # the posted name is unchanged
+
+    # The same after a form error, when the override form is shown again with its message.
+    response = owner_client.post(override_url(order), {"status": status, "new_status": ""})
+    html = response.content.decode()
+    assert "Choose the status to move this order to." in html
+    ids = re.findall(r'\sid="([^"]+)"', html)
+    assert [i for i in ids if ids.count(i) > 1] == []
 
 
 @pytest.mark.parametrize("status", list(S))

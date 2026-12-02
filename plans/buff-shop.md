@@ -640,15 +640,15 @@ Make the app demo-ready:
 
 ### Acceptance criteria
 
-- [ ] `seed_demo` produces data for every screen and every status, runs twice cleanly, and refuses production settings.
-- [ ] **Coverage is at least 85% overall line coverage. This is a floor, not a substitute.** The dedicated critical-rule tests must exist and pass whatever the coverage number:
+- [x] `seed_demo` produces data for every screen and every status, runs twice cleanly, and refuses production settings.
+- [x] **Coverage is at least 85% overall line coverage. This is a floor, not a substitute.** The dedicated critical-rule tests must exist and pass whatever the coverage number:
   - stock changes and adjustments
   - checkout and the concurrency test
   - order transitions and the override
   - permissions and the access walk
   - pickup verification
   - lockout and disabling
-- [ ] `manage.py check --deploy` passes under production settings.
+- [x] `manage.py check --deploy` passes under production settings.
 - [ ] Manual checklist done and noted:
   - the 360 px layout
   - QR display and webcam scan

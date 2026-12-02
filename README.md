@@ -11,7 +11,7 @@ Right now the shop tracks stock in spreadsheets, and students can't order online
 
 ![Buff Shop catalog with product photos and stock status](docs/images/home.jpg)
 
-> **Status:** the app is being built in 18 phases (see [plans/buff-shop.md](plans/buff-shop.md)). **Phases 1–3 are done**: accounts (sign up, log in, log out), the product catalog with stock status, and the start of the staff dashboard (a list of every product with "Low Stock" and "Inactive" badges). Django's built-in `/admin/` is for the superuser only. The cart, orders and the rest of the dashboard come in later phases.
+> **Status:** all 18 phases of the build plan are done (see [plans/buff-shop.md](plans/buff-shop.md)). Customers can sign up, search the catalog, fill a cart, place an order and track it, and cancel it while it is still Placed. Staff can manage products and stock, move orders along, hand them over by pickup code (typed or scanned with the laptop camera), disable customer accounts, and see analytics and alerts. The owner can override an order's status and manage staff. The checks that need a person at the keyboard are listed in [docs/demo-checklist.md](docs/demo-checklist.md).
 
 | Log in with your email | Works on a phone |
 |---|---|
@@ -37,7 +37,7 @@ Built with Django, SQLite and Tailwind CSS.
    ```bash
    uv run python manage.py migrate
    ```
-5. Load the demo data: the demo accounts below, 16 products and their photos:
+5. Load the demo data: the demo accounts below, 16 products with their photos and stock history, a filled cart for Alex, and 11 orders in every status:
    ```bash
    uv run python manage.py seed_demo
    ```
@@ -51,9 +51,12 @@ Built with Django, SQLite and Tailwind CSS.
 |---|---|---|---|
 | Superuser (shop owner) | `owner@buffshop.test` | `Owner-Demo-Pass-26` | Everything staff can, plus Django's `/admin/` |
 | Staff | `staff@buffshop.test` | `Staff-Demo-Pass-26` | The staff dashboard at `/dashboard/` |
-| Customer | `alex@buffshop.test` | `Customer-Demo-Pass-26` | Browse and (in later phases) order |
-| Customer | `sam@buffshop.test` | `Customer-Demo-Pass-26` | Same as Alex |
-| Customer | `jordan@buffshop.test` | `Customer-Demo-Pass-26` | Same as Alex |
+| Customer | `alex@buffshop.test` | `Customer-Demo-Pass-26` | Browse, order and track orders. Has items in the cart. |
+| Customer | `sam@buffshop.test` | `Customer-Demo-Pass-26` | Has a Placed, a Preparing and a Ready for Pick Up order |
+| Customer | `jordan@buffshop.test` | `Customer-Demo-Pass-26` | Use for the lockout and password-reset demos |
+| Disabled customer | `riley@buffshop.test` | `Customer-Demo-Pass-26` | Can't log in: disabled by staff |
+
+**Demo pickup code:** Sam's Ready for Pick Up order has the code `K7F-29Q` (development only). Type it on the staff **Pickup** page to hand the order over.
 
 If you already had your own superuser with the owner's email, `seed_demo` leaves it alone and doesn't print its password.
 
@@ -74,11 +77,11 @@ Open http://127.0.0.1:8000/ in your browser. Press `Ctrl+C` to stop.
 **Automated tests**
 
 ```bash
-uv run pytest          # all tests, with a coverage report
+uv run pytest          # all tests, with a coverage report (takes about 5 minutes)
 uv run ruff check .    # code style and common mistakes
 ```
 
-Every test should pass and ruff should say `All checks passed!`.
+Every test should pass and ruff should say `All checks passed!`. Line coverage is about 99% (the target is 85%). [config/tests/test_critical_rules.py](config/tests/test_critical_rules.py) lists the test behind each critical rule in the requirements.
 
 **Try it in the browser**
 
@@ -90,6 +93,12 @@ Every test should pass and ruff should say `All checks passed!`.
 6. On the home page, every product shows a photo, its price and its stock status in words ("In Stock", "Low Stock — act soon" or "Out of Stock").
 7. Log in as **staff** (see [Demo sign-ins](#demo-sign-ins)). A **Dashboard** link appears in the header. **Products** lists every product, including the inactive "Buff Hoodie – XS (discontinued)", which customers never see.
 8. Log in as a **customer** and go to `/dashboard/`. You see "Access denied". At `/admin/`, staff and customers are both turned away; only the owner gets in.
+9. As **Alex**, open **Cart**, change a quantity (the totals update without reloading), then **Place Order (Pay at Pickup)**. The confirmation shows the order number, the pickup code and its QR code.
+10. As **staff**, open **Orders**, open Sam's Preparing order and press **Mark as Ready for Pick Up**. The "ready" email prints in the terminal, without the pickup code.
+11. As **staff**, open **Pickup**, type `k7f29q` and press **Check code**. Sam's name and items appear. **Confirm Handover** marks it Picked Up.
+12. As **staff**, open **Analytics** and switch between This week, This month and All time.
+
+The full manual checklist for the class demo (phone width, webcam scan, keyboard only, screen reader, emails, a timed first order) is in [docs/demo-checklist.md](docs/demo-checklist.md).
 
 ## Image credits
 

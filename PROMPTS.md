@@ -27,6 +27,70 @@ Each entry has this shape:
     - **Outcome:** what was built and what was kept
     - **Deviations:** recommendations overridden, follow-up questions asked
     - **Sideways:** failures, wrong turns, and how they were caught
+## 2026-12-01 — Buff Shop: Phase 18/18, Finish and polish
+
+### Prompts
+
+1. The `/implement` skill, given `buff-shop[ phase 18`.
+2. "yes, go ahead with 1–4" (approving the critical-rules test, the demo
+   checklist, the docs and README update, and the plan ticks).
+
+### Summary
+
+- **Outcome:** Phase 18 built. Most of it was confirming what earlier
+  phases already deliver: `seed_demo` makes orders in all five statuses,
+  runs twice cleanly on a throwaway database (11 orders the first time,
+  nothing new the second) and refuses production settings;
+  `check --deploy --fail-level WARNING` passes under production settings
+  (one deliberate silenced check, `axes.W006`); line coverage is 99%
+  against the 85% floor. An automated accessibility audit of every page as
+  each role found one real bug, now fixed. Each PRD critical rule is now tied
+  to its tests by a guard test, and the manual checks are written up as a
+  checklist with a results column. 1438 tests pass (99% line coverage);
+  `ruff check` and `ruff format --check` clean.
+- **Changes:**
+  - `dashboard/forms.py` — `OverrideForm` uses `auto_id="id_override_%s"`,
+    so its reason field no longer shares `id="id_reason"` (and its help and
+    error ids) with the staff cancel form on the same page. Posted field
+    names are unchanged.
+  - `dashboard/tests/test_override.py` — a test that no id repeats on an
+    open order's page for the superuser, before and after a form error, and
+    that each label points at its own box.
+  - `config/tests/test_critical_rules.py` — new: each critical rule from
+    the PRD's Testing Decisions mapped to the tests that prove it; fails if
+    any is deleted or renamed.
+  - `docs/demo-checklist.md` — new: the manual checklist (360 px and
+    1920 px, QR display and webcam scan, keyboard only, screen reader, both
+    console emails, the timed first order), each with a results column.
+  - `README.md` — status line (all phases built), the seed's contents, the
+    demo accounts (Riley, the pickup code), more browser steps, coverage and
+    the checklist link.
+  - `CLAUDE.md` — current state and next step; the checklist added to the
+    docs table.
+  - `docs/testing.md` — the coverage floor (and why there's no
+    `fail_under`), the critical-rules test, the id test, the checklist link.
+  - `plans/buff-shop.md` — seed, coverage and `check --deploy` ticked.
+- **TDD:** skipped, as the plan recommends: the phase adds no new
+  behaviour. The id bug still got a test first, which failed (duplicate
+  `id_reason` and `id_reason_helptext` on Placed, Preparing and Ready
+  orders) before the fix and passed after it.
+- **Decisions:** no `fail_under` coverage setting, because pytest-cov would
+  then fail every run of a single test file; the number is confirmed and
+  recorded instead. The manual checklist and the timed walkthrough stay
+  unticked until the user runs them, since they need a real browser, webcam
+  and screen reader; Phase 15's webcam check is folded into the same
+  checklist. No seed changes were needed. The checklist names demo orders
+  by customer and status, not number, because order numbers carry the year.
+  The seed check and the audit used a throwaway database and media folder,
+  so the user's `db.sqlite3` wasn't touched.
+- **Deviations:** none. The id fix was applied while gathering context,
+  before the brief; the brief said so and offered to undo it.
+- **Sideways:** the audit script's button check first had an operator
+  precedence slip and was corrected before its results were used. The new
+  id test's first version guessed the textarea's attribute order wrong; it
+  was checked against the real markup and corrected. The critical-rules
+  test was checked by renaming one entry: it failed as it should.
+
 ## 2026-12-01 — Buff Shop: Phase 17/18, Superuser override and staff management
 
 ### Prompts
