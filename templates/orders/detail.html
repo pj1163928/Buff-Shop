@@ -33,15 +33,15 @@
           <thead class="bg-mist font-display text-sm uppercase tracking-wider">
             <tr>
               <th scope="col" class="px-4 py-3">Item</th>
-              <th scope="col" class="px-4 py-3 text-right">Quantity</th>
-              <th scope="col" class="px-4 py-3 text-right">Price each</th>
-              <th scope="col" class="px-4 py-3 text-right">Line total</th>
+              <th scope="col" class="px-4 py-3 text-right whitespace-nowrap">Quantity</th>
+              <th scope="col" class="px-4 py-3 text-right whitespace-nowrap">Price each</th>
+              <th scope="col" class="px-4 py-3 text-right whitespace-nowrap">Line total</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-line">
             {% for line in order.lines.all %}
               <tr>
-                <th scope="row" class="px-4 py-3 font-normal">{{ line.product_name }}</th>
+                <th scope="row" class="min-w-[12rem] px-4 py-3 font-normal">{{ line.product_name }}</th>
                 <td class="px-4 py-3 text-right">{{ line.quantity }}</td>
                 <td class="px-4 py-3 text-right">${{ line.unit_price }}</td>
                 <td class="px-4 py-3 text-right">${{ line.line_total }}</td>

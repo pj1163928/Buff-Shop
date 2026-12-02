@@ -111,11 +111,14 @@ def test_pop_up_shows_both_counts_with_links(staff_client, clock):
     assert 'data-alert="visible"' in html
     assert "Needs attention:" in html
     order_link = reverse("dashboard:order_list") + "?status=placed"
-    assert f'<a href="{order_link}" id="alert-new-orders">3 new orders</a>' in html
+    assert (
+        f'<a href="{order_link}" id="alert-new-orders" class="whitespace-nowrap">3 new orders</a>'
+        in html
+    )
     assert '<span aria-hidden="true"> · </span><span class="sr-only">, </span>' in html
     assert (
-        f'<a href="{reverse("dashboard:product_list")}" id="alert-low-stock">2 low stock</a>'
-        in html
+        f'<a href="{reverse("dashboard:product_list")}" id="alert-low-stock" '
+        'class="whitespace-nowrap">2 low stock</a>' in html
     )
 
 
@@ -539,7 +542,10 @@ def test_htmx_refused_dismiss_shows_the_error_with_the_pop_up(staff_client, cloc
     response = staff_client.post(DISMISS, {"shown": "forged"}, **HTMX)
     html = response.content.decode()
     assert 'data-alert="visible"' in html
-    assert f'<p class="field-error" id="staff-alert-error">{escape(ALERT_CHANGED)}</p>' in html
+    assert (
+        '<p class="field-error order-last basis-full" id="staff-alert-error">'
+        f"{escape(ALERT_CHANGED)}</p>" in html
+    )
 
 
 def test_htmx_snooze_and_resume_swap_the_pop_up(staff_client, clock):

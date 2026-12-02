@@ -27,6 +27,75 @@ Each entry has this shape:
     - **Outcome:** what was built and what was kept
     - **Deviations:** recommendations overridden, follow-up questions asked
     - **Sideways:** failures, wrong turns, and how they were caught
+## 2026-12-01 — Low-stock counts on analytics, wider dashboard tables, alert banner layout, Visibility checkbox
+
+### Prompts
+
+1. "Ok for the low stock section can you make it actually show how many items
+   are in stock instead of just saying low stock. Also append this to
+   PROMPTS.md"
+2. (Sent while the first change was being tested, with three screenshots: a
+   staff order page, the Products table, the alert banner.) "Ok the orders
+   menu and the products menu could also use some resizing to make sure they
+   fit all of the text and make all of the menus display properly without
+   looking strange. Also you can update the needs attention baner to have
+   better button placement."
+3. (With a screenshot of the product form's Visibility section, its label
+   squeezed into a narrow column right of the card.) "please fix this in the
+   visibility section"
+4. "yes add it to PROMPTS.md"
+
+### Summary
+
+- **Outcome:** The Analytics "Low stock" badge now says how many are left
+  ("Low Stock: 3 left"). Staff tables fit on a laptop screen without
+  scrolling sideways, and the alert banner keeps its message and buttons
+  tidy at every width. Checked in a browser at 390, 1024, 1280 and 1440 px:
+  the Products table fits at 1024 px and up, and on a phone it still scrolls
+  sideways, as the page says. 1438 tests pass; `ruff check` and
+  `ruff format --check` clean; `static/css/site.css` rebuilt.
+- **Changes:**
+  - `templates/dashboard/_product_badges.html`: an optional `show_count`
+    puts the units left in the Low Stock badge. Only the analytics list
+    turns it on; the Products page already has a Stock column.
+  - `templates/base.html`: dashboard pages use a 90rem column instead of
+    72rem (header, main and footer, so they stay lined up). Shop pages are
+    unchanged.
+  - `templates/dashboard/base.html`: the dashboard menu is a row of links
+    above the page below 1280 px, and a narrower side column (12rem, was
+    14rem) from 1280 px.
+  - Products, Orders and both order detail pages (staff and customer):
+    product names get a minimum width so they don't break onto 3 to 4
+    lines; headers such as "Price each" and "Line total", plus category
+    and customer names, no longer wrap.
+  - `templates/dashboard/_alert.html`: the message and the button group sit
+    side by side when they fit, and otherwise the whole group drops below
+    the message, so a single button never wraps on its own. "2 new orders"
+    and "7 low stock" never break mid-link, and an error line spans the
+    full width under both.
+  - Tests: `test_analytics.py` checks "Low Stock: 2 left"; two
+    `test_alerts.py` tests updated for the new classes in the exact markup
+    they compare.
+  - `docs/frontend.md`: the dashboard width and menu breakpoints.
+  - `templates/includes/field.html`: the checkbox row gets `clear-both`.
+    Each form card's `<legend>` is floated full width, and a flex row is
+    placed beside a float instead of under it, which squeezed the "Active"
+    label into a narrow column right of the card. Every checkbox that uses
+    the shared field template is fixed. Checked in a browser at 390 and
+    1280 px; the 345 catalog, product form and account tests pass.
+- **Deviations:** "Show how many items are in stock" was read as the
+  number inside the badge. The analytics table already had a Stock column,
+  but it sat to the right of the badge and could be scrolled out of view.
+  For the "menus", the fix went past the tables: at 1024 px the side
+  menu still pushed Edit and Manage stock out of view, so it now becomes a
+  top row up to 1280 px.
+- **Sideways:** Two alert tests failed after the banner change because
+  they compare exact HTML; they were updated, not the behaviour. The
+  screenshot run first used the wrong Playwright version for the installed
+  browser, then ran on a copy of the database, so the real one was not
+  touched. `pkill -f` stopped the screenshot server but also ended its own
+  shell (exit 144). The user's own dev server was left running.
+
 ## 2026-12-01 — Buff Shop: Phase 18/18, Finish and polish
 
 ### Prompts

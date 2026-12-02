@@ -32,12 +32,12 @@
       <tbody class="divide-y divide-line">
         {% for product in products %}
           <tr id="product-{{ product.pk }}">
-            <th scope="row" class="px-4 py-3 font-bold">{{ product.title }}</th>
+            <th scope="row" class="min-w-[13rem] px-4 py-3 font-bold">{{ product.title }}</th>
             <td class="px-4 py-3">{% include "dashboard/_product_badges.html" with product=product %}</td>
             <td class="px-4 py-3 text-right">{{ product.stock }}</td>
             <td class="px-4 py-3 text-right">{{ product.low_stock_threshold }}</td>
             <td class="px-4 py-3 text-right whitespace-nowrap">${{ product.price }}</td>
-            <td class="px-4 py-3">{{ product.category.name }}</td>
+            <td class="px-4 py-3 whitespace-nowrap">{{ product.category.name }}</td>
             <td class="px-4 py-3 whitespace-nowrap">
               <div class="flex gap-4">
                 <a href="{% url 'dashboard:product_edit' product.pk %}" class="inline-flex min-h-6 items-center font-bold">Edit<span class="sr-only"> {{ product.title }}</span></a>

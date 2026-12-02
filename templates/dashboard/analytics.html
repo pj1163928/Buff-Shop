@@ -130,7 +130,7 @@
           {% for product in report.low_stock %}
             <tr>
               <th scope="row" class="px-4 py-3 font-bold">{{ product.title }}</th>
-              <td class="px-4 py-3">{% include "dashboard/_product_badges.html" with product=product %}</td>
+              <td class="px-4 py-3">{% include "dashboard/_product_badges.html" with product=product show_count=True %}</td>
               <td class="px-4 py-3 text-right">{{ product.stock }}</td>
               <td class="px-4 py-3 text-right">{{ product.low_stock_threshold }}</td>
               <td class="px-4 py-3 whitespace-nowrap"><a href="{% url 'dashboard:product_stock' product.pk %}" class="inline-flex min-h-6 items-center font-bold">Manage stock<span class="sr-only"> for {{ product.title }}</span></a></td>

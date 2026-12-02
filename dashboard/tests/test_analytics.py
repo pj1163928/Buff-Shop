@@ -308,7 +308,7 @@ def test_page_shows_every_figure_as_text(staff_client):
         assert f'<th scope="row" class="px-4 py-3 font-normal">{label}</th>' in html
     assert "Buff Hoodie</a>" in html and "Old Cap</a>" in html
     assert "<span>Inactive</span>" in html  # the retired best-seller, in words
-    assert "Goggles</th>" in html and "<span>Low Stock</span>" in html
+    assert "Goggles</th>" in html and "<span>Low Stock: 2 left</span>" in html
     assert reverse("dashboard:product_stock", args=[low.pk]) in html
 
 

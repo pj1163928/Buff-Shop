@@ -2,10 +2,10 @@
 {% load dashboard_alerts %}
 {% comment %}Layout for every staff page: the dashboard menu, then the page.{% endcomment %}
 {% block content %}
-<div class="flex flex-col gap-6 lg:flex-row lg:gap-10">
-  <nav aria-label="Dashboard" class="shrink-0 lg:w-56">
+<div class="flex flex-col gap-6 xl:flex-row xl:gap-10">
+  <nav aria-label="Dashboard" class="shrink-0 xl:w-48">
     <p class="mb-2 font-display text-sm uppercase tracking-wider text-muted">Staff dashboard</p>
-    <ul class="flex flex-wrap gap-2 lg:flex-col" role="list">
+    <ul class="flex flex-wrap gap-2 xl:flex-col" role="list">
       <li>
         <a href="{% url 'dashboard:home' %}" class="dash-link"{% if request.resolver_match.view_name == 'dashboard:home' %} aria-current="page"{% endif %}>
           {% include "icons/gauge.svg" %}

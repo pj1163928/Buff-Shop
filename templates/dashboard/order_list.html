@@ -39,7 +39,7 @@
           <tr id="order-{{ order.order_number }}">
             <th scope="row" class="px-4 py-3 whitespace-nowrap"><a href="{% url 'dashboard:order_detail' order.order_number %}" class="inline-flex min-h-6 items-center font-bold">{{ order.order_number }}</a></th>
             <td class="px-4 py-3">{% include "orders/_status.html" %}</td>
-            <td class="px-4 py-3">{{ order.user.get_full_name }}</td>
+            <td class="px-4 py-3 whitespace-nowrap">{{ order.user.get_full_name }}</td>
             <td class="px-4 py-3 whitespace-nowrap"><time datetime="{{ order.placed_at|date:'c' }}">{{ order.placed_at|date:"M j, Y, g:i a" }}</time></td>
             <td class="px-4 py-3 text-right">{{ order.item_count }}</td>
             <td class="px-4 py-3 text-right whitespace-nowrap">${{ order.total }}</td>

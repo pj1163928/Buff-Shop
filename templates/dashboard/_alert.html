@@ -4,21 +4,23 @@ that works without JavaScript (back to the same page, with a message); htmx
 upgrades it to swap only #staff-alert. Each state's message has the id
 staff-alert-message and tabindex -1, so focus can move there.
 The hidden "shown" field is the signed snapshot the 30-second poll sends.
+Layout: the message and the button group sit side by side when they fit; when
+they don't, the whole button group drops below the message (never one button).
 {% endcomment %}
 <input type="hidden" name="shown" id="staff-alert-shown" value="{{ snapshot }}">
 {% if alert.display == "visible" %}
-  <div class="mb-6 flex flex-col gap-3 rounded border border-l-4 border-warning bg-warning-50 px-4 py-3 xl:flex-row xl:items-center xl:justify-between" data-alert="visible">
-    <p id="staff-alert-message" tabindex="-1" class="flex items-start gap-2 text-lg">
-      {% include "icons/bell.svg" with class="mt-1.5 h-4 w-4 text-warning" %}
+  <div class="mb-6 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded border border-l-4 border-warning bg-warning-50 px-4 py-3" data-alert="visible">
+    <p id="staff-alert-message" tabindex="-1" class="flex min-w-0 items-start gap-2 text-lg">
+      {% include "icons/bell.svg" with class="mt-1.5 h-4 w-4 shrink-0 text-warning" %}
       <span>
         <strong>Needs attention:</strong>
         {% with c=alert.counts %}
-          {% if c.new_orders %}<a href="{% url 'dashboard:order_list' %}?status=placed" id="alert-new-orders">{{ c.new_orders }} new order{{ c.new_orders|pluralize }}</a>{% endif %}{% if c.new_orders and c.low_stock %}<span aria-hidden="true"> · </span><span class="sr-only">, </span>{% endif %}{% if c.low_stock %}<a href="{% url 'dashboard:product_list' %}" id="alert-low-stock">{{ c.low_stock }} low stock</a>{% endif %}
+          {% if c.new_orders %}<a href="{% url 'dashboard:order_list' %}?status=placed" id="alert-new-orders" class="whitespace-nowrap">{{ c.new_orders }} new order{{ c.new_orders|pluralize }}</a>{% endif %}{% if c.new_orders and c.low_stock %}<span aria-hidden="true"> · </span><span class="sr-only">, </span>{% endif %}{% if c.low_stock %}<a href="{% url 'dashboard:product_list' %}" id="alert-low-stock" class="whitespace-nowrap">{{ c.low_stock }} low stock</a>{% endif %}
         {% endwith %}
       </span>
     </p>
-    {% if alert_error %}<p class="field-error" id="staff-alert-error">{{ alert_note }}</p>{% endif %}
-    <div class="flex flex-wrap gap-2">
+    {% if alert_error %}<p class="field-error order-last basis-full" id="staff-alert-error">{{ alert_note }}</p>{% endif %}
+    <div class="flex flex-wrap gap-2 sm:flex-nowrap sm:whitespace-nowrap">
       <form method="post" action="{% url 'dashboard:alerts_dismiss' %}" hx-post="{% url 'dashboard:alerts_dismiss' %}" hx-target="#staff-alert" hx-swap="innerHTML">
         {% csrf_token %}
         <input type="hidden" name="shown" value="{{ snapshot }}">
